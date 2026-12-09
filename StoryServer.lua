@@ -53,6 +53,10 @@ local CONFIG = {
 		BypassPoints = true,
 		--StartTask = 1, -- A 1-based number or exact task Id, such as "DrawSigil".
 		AllowChatCommands = true, -- /storytask <number-or-id>, /storyskip and /storysubskip [sub-task id or number]
+		-- /storytask skips the tasks before the one you jump to, so their LoadMap/UnloadMap/SetLighting
+		-- actions would never run. With this on, those actions are replayed instantly before the jump,
+		-- so the maps are in the same state as in a normal playthrough.
+		ReplayMapsOnJump = true,
 	},
 
 	-- Security/gameplay: tools in these containers are permanently destroyed for
@@ -288,7 +292,10 @@ local CONFIG = {
 			Duration = 15,
 			StartActions = {
 				{ Type = "Fade", FadeInSeconds = 1, HoldSeconds = 3, FadeOutSeconds = 1, Text = "Dupa ceva timp...." },
-				{ Type = "LoadMap", MapName = "TacauCityResidence", LoadedName = "Tacaul", Delay = 1 },
+				-- Every LoadMap needs its OWN LoadedName. Loading a map under a LoadedName that is
+				-- already used unloads the old one first (TacauCityResidence used to share "Tacaul"
+				-- with PatNormal, so PatNormal removed it the moment it was loaded).
+				{ Type = "LoadMap", MapName = "TacauCityResidence", LoadedName = "TacauCityResidenceLoaded", Delay = 1 },
 				{ Type = "LoadMap", MapName = "PatNormal", LoadedName = "Tacaul", Delay = 1 },
 				{ Type = "Teleport", PartName = "Task4TeleportPart", Delay = 1.4 },
 				{ Type = "SetUIVisible", Visible = true, Delay = 3, Elements = { "Task", "Notifications" } },
@@ -483,6 +490,50 @@ local CONFIG = {
 				{ Type = "UnLoadMap", MapName = "AnimatiiCabana", LoadedName = "AnimatiiCabanaLoaded"},
 				{ Type = "UnLoadMap", MapName = "PeretiCabana", LoadedName = "PeretiLoaded"},
 				--{ Type = "PlaySound", SoundName = "RelicCompleteSound", PlayCount = 3, PlayInterval = 2 },
+			},
+		},
+		{
+			Id = "CuratatiCabana",
+			Type = "MultiTask",                
+			Title = "Curatati Cabana",
+			Description = "Faceti toate sarcinile de mai jos",
+			CompleteMessage = "Tabara este gata!",
+			Highlight = true,   
+			
+			StartActions = {
+				{ Type = "LoadMap", MapName = "GunoiCabana", LoadedName = "GunoiCabanaLoaded" },
+			},
+
+			SubTasks = {
+				-- 1) Campfire: cold one is removed, burning one appears
+				{
+					Title = "Curata Patul",
+					ModelName = "BedNormal",          -- the "before" model's name
+					ModelRootName = "Tacaul",  -- same as LoadedName above
+					ActionText = "Curata Lichioarea Galbena",
+					HoldDuration = 4,                -- hold E for 2 seconds
+					ReplaceWith = "BedPisacios",       -- the "after" model in StoryTaskModels
+					CompleteMessage = "{player} a curatat lichioarea galbena!",
+				},
+
+				-- 2) Bench: broken one is removed, fixed one appears
+				{
+					Title = "Inchide becul",
+					ModelName = "SwitchOn",
+					ModelRootName = "Tacaul",
+					ActionText = "Stinge becu",
+					HoldDuration = 1,
+					ReplaceWith = "SwitchOff",
+				},
+
+				-- 3) Trash: just disappears (no ReplaceWith)
+				{
+					Title = "Curata pe jos",
+					ModelName = "TrashCabana",
+					ModelRootName = "GunoiCabanaLoaded",
+					ActionText = "Suge",
+					HoldDuration = 5,
+				},
 			},
 		},
 		{
@@ -3377,6 +3428,47 @@ local function spawnLoop()
 	end
 end
 
+-- Used by /storytask. Only actions that change which maps/lighting exist are replayed;
+-- conversations, cutscenes, teleports, sounds, etc. from skipped tasks are not.
+local WORLD_STATE_ACTION_TYPES = {
+	loadmap = true,
+	unloadmap = true,
+	unloadallmaps = true,
+	setlighting = true,
+}
+
+local function getWorldStateActionsInOrder(actions)
+	local list = {}
+	for order, action in ipairs(actions or {}) do
+		if WORLD_STATE_ACTION_TYPES[string.lower(tostring(action.Type or ""))] then
+			table.insert(list, { action = action, delay = tonumber(action.Delay) or 0, order = order })
+		end
+	end
+	-- Run them in the order they would happen in a real playthrough (by Delay).
+	table.sort(list, function(a, b)
+		if a.delay ~= b.delay then
+			return a.delay < b.delay
+		end
+		return a.order < b.order
+	end)
+	return list
+end
+
+local function replayWorldStateBefore(taskIndex)
+	unloadAllStoryMaps()
+	for index = 1, taskIndex - 1 do
+		local taskConfig = getTaskAt(index)
+		if taskConfig then
+			for _, entry in ipairs(getWorldStateActionsInOrder(taskConfig.StartActions)) do
+				runTaskAction(entry.action)
+			end
+			for _, entry in ipairs(getWorldStateActionsInOrder(taskConfig.EndActions)) do
+				runTaskAction(entry.action)
+			end
+		end
+	end
+end
+
 Players.PlayerAdded:Connect(function(player)
 	getData(player)
 	task.defer(sendFullState, player)
@@ -3432,6 +3524,9 @@ Players.PlayerAdded:Connect(function(player)
 			fireUiToStoryPlayers("Task2End", {})
 			fireUiToStoryPlayers("ConversationEnd", {})
 			closeCutscene()
+			if CONFIG.Testing.ReplayMapsOnJump ~= false then
+				replayWorldStateBefore(taskIndex)
+			end
 			startTaskByIndex(taskIndex)
 			fireUiToStoryPlayers("Message", {
 				text = "Testing: jumped to task " .. tostring(taskIndex) .. ".",
