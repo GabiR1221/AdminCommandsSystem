@@ -21,6 +21,9 @@
 	  StoryStorage                    Folder containing map folders, for example Task2Map
 	  Skyboxes                        Folder containing skybox models, each with
 	                                 StringValues "Brightness" and "Density"
+	  StoryTaskModels                 Folder with the models that REPLACE a model after a
+	                                 MultiTask sub-task is completed (ServerScriptService
+	                                 also works, ServerStorage is recommended)
 
 	If folders/parts are missing, the script still runs and prints warnings.
 ]]
@@ -30,6 +33,7 @@ local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local ServerStorage = game:GetService("ServerStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
 local SoundService = game:GetService("SoundService")
 local Lighting = game:GetService("Lighting")
 local Workspace = game:GetService("Workspace")
@@ -48,7 +52,7 @@ local CONFIG = {
 		AllowedUserIds = {852301684}, -- Required if StudioOnly is false, e.g. { 12345678 }.
 		BypassPoints = true,
 		--StartTask = 1, -- A 1-based number or exact task Id, such as "DrawSigil".
-		AllowChatCommands = true, -- /storytask <number-or-id> and /storyskip
+		AllowChatCommands = true, -- /storytask <number-or-id>, /storyskip and /storysubskip [sub-task id or number]
 	},
 
 	-- Security/gameplay: tools in these containers are permanently destroyed for
@@ -91,6 +95,22 @@ local CONFIG = {
 		--DefaultResourceLifetimeSeconds = 30,
 		ResourceTemplatesFolderName = "ResourceTemplates",
 		FallSeconds = 1.1,
+	},
+
+	-- MultiTask: one big task made of several small sub-tasks. Each sub-task is a Model/Part
+	-- in Workspace (usually inside a map loaded with LoadMap from StoryStorage) that gets a
+	-- ProximityPrompt. When a story player triggers it, that sub-task is done and the model is
+	-- removed and/or replaced by a model from the StoryTaskModels folder. The big task finishes
+	-- when enough sub-tasks are done. See the "ReparaTacaul" example at the end of Tasks.
+	MultiTask = {
+		ModelsFolderName = "StoryTaskModels", -- searched in ServerStorage, then ServerScriptService
+		WaitForModelWarnSeconds = 10, -- warn if a sub-task model still is not in Workspace after this
+		DefaultActionText = "Interact",
+		DefaultHoldDuration = 0, -- seconds the key must be held (0 = press)
+		DefaultMaxActivationDistance = 10,
+		DefaultRequiresLineOfSight = false,
+		DefaultHighlightColor = Color3.fromRGB(255, 215, 90),
+		HidePromptsFromNonStoryPlayers = true, -- players outside the story do not see sub-task prompts
 	},
 
 	-- Optional fallback positions used if Workspace.StoryCollectibleSpawns does not exist or is empty.
@@ -150,6 +170,7 @@ local CONFIG = {
 	-- Data-driven story tasks. ResourceDelivery consumes independently-created tagged resources;
 	-- Delivery remains available for the old cloned-item/progressive-stage workflow.
 	-- StartActions run when a task begins. EndActions run after that task completes.
+	-- Task types: Waypoint, Wait, Instant, Drawing, PlayerTools, Delivery, ResourceDelivery, MultiTask.
 	-- Supported actions: Fade, Teleport, LoadMap, UnloadMap, UnloadAllMaps, Conversation, Cutscene, CloseCutscene,
 	-- PlayAnimation, StopAnimation, CloseDrawing, CloseConversation, Message, PlaySound, SetLighting, SetUIVisible, GiveTool, RemoveTool.
 	-- See FISHING_AND_STORY_SETUP.md for PlayerTools tasks and examples.
@@ -630,8 +651,105 @@ local CONFIG = {
 				{ Type = "LoadMap", MapName = "PadureTacau", LoadedName = "PadureTacauLoaded"},
 			},
 		},
+		--[[ MultiTask example: delete this line and the closing line below it to enable it, then change the names.
+		{
+			Id = "ReparaTacaul",
+			Type = "MultiTask",
+			Title = "Repara tabara",
+			Description = "Termina toate sarcinile mici",
+			Order = "Any",               -- "Any" = any order, "Sequential" = one after another (top to bottom)
+			-- RequiredSubTasks = 2,     -- optional: how many must be done (default = all of them)
+			ShowSubTaskList = true,      -- shows the checklist under the task description
+			HideLockedSubTasks = false,  -- Sequential only: hide sub-tasks that are not unlocked yet
+			Highlight = true,            -- outline the models that can be used right now (sub-tasks can override)
+			CompleteMessage = "Ati terminat toate sarcinile!",
+			StartActions = {
+				-- The models must be in Workspace. Load the map that contains them here.
+				{ Type = "LoadMap", MapName = "TabaraStricata", LoadedName = "TabaraLoaded" },
+			},
+			SubTasks = {
+				{
+					Id = "Generator",
+					Title = "Porneste generatorul",
+					ModelName = "GeneratorStricat",     -- model inside the loaded map
+					ModelRootName = "TabaraLoaded",     -- LoadedName from LoadMap (optional, narrows the search)
+					ActionText = "Repara",
+					ObjectText = "Generator",
+					HoldDuration = 2,
+					ReplaceWith = "GeneratorReparat",   -- model in the StoryTaskModels folder
+					CompleteMessage = "{player} a pornit generatorul!", -- {player} = who did it
+					Actions = { -- optional, any normal story action, runs when THIS sub-task is done
+						-- { Type = "PlaySound", SoundName = "GeneratorSound" },
+					},
+				},
+				{
+					Id = "Cort",
+					Title = "Monteaza cortul",
+					ModelName = "CortStricat",
+					ModelRootName = "TabaraLoaded",
+					ActionText = "Monteaza",
+					ReplaceWith = "CortMontat",
+					ReplacementPosition = "Target", -- appear where CortStricat was instead of where it was built
+				},
+				{
+					Id = "Gunoi",
+					Title = "Aduna gunoiul",
+					ModelName = "Gunoi",
+					ModelRootName = "TabaraLoaded",
+					ActionText = "Aduna",
+					-- No ReplaceWith: the model is just removed (unloaded).
+				},
+				{
+					Id = "Felinar",
+					Title = "Aprinde felinarul",
+					ModelName = "Felinar",
+					ModelRootName = "TabaraLoaded",
+					ActionText = "Aprinde",
+					KeepOriginal = true,            -- keep the original model and ADD the replacement next to it
+					ReplaceWith = { "FlacaraFelinar" },
+					RequiredToolName = "Flashlight",
+					MissingToolMessage = "Ai nevoie de o lanterna.",
+				},
+			},
+		},
+		]]
 	},
 }
+
+--[[
+	MultiTask sub-task options (everything except ModelName/ModelPath is optional):
+		Id                    Name used by /storysubskip <Id>. Defaults to "SubTask<number>".
+		Title                 Text in the checklist and default prompt ObjectText.
+		ModelName             Name of the Model/BasePart to use. Several sub-tasks may use the same
+		                      name (for example 3 x "Gunoi"); each one takes a different model.
+		ModelPath             Instead of ModelName: exact path inside the root, e.g. "Casa/Usa".
+		ModelRootName         LoadedName of a LoadMap (or a Workspace child name) to search in.
+		WaitForModelSeconds   Warn if the model is not found after this long (it keeps searching).
+		PromptPartName        Part (or Attachment) inside the model that holds the prompt.
+		UseExistingPrompt     Default true: reuse a ProximityPrompt already inside the model.
+		ActionText, ObjectText, HoldDuration, MaxActivationDistance, RequiresLineOfSight,
+		KeyboardKeyCode       ProximityPrompt settings ("E", "F", ...).
+		Highlight             true/false: outline this model while it can be used.
+		HighlightColor        Color3 for the outline.
+		RequiredToolName      Tool the player must hold or have in the Backpack.
+		MissingToolMessage    Message shown when the tool is missing.
+		ConsumeTool           true: the required tool is removed when the sub-task is done.
+		ReplaceWith           Name (or list of names) of models in the StoryTaskModels folder.
+		ReplacementPosition   "Original" (default): the new model appears exactly where it was built.
+		                      "Target": the new model is moved to the old model's pivot.
+		ReplacementOffset     CFrame added on top of the position above.
+		ReplacementParentName Optional Workspace child/loaded map to put the new model in. By default
+		                      it goes where the old model was, so UnloadMap of that map removes it too.
+		LoadedName            Optional. Register the new model(s) as a loaded map so you can remove
+		                      them later with { Type = "UnloadMap", LoadedName = "..." }.
+		KeepOriginal          true: do not remove the old model (only disable its prompt).
+		ReplaceDelay          Seconds to wait before the old model is swapped.
+		CompleteMessage       Message for everyone. {player} is replaced by the player's name.
+		                      Set to false for no message.
+		Actions               Normal story actions that run when this sub-task is completed.
+	Note: with MoveMapInsteadOfClone = true the original model is moved out of StoryStorage,
+	so removing it deletes it for the rest of the server. Keep MoveMapInsteadOfClone = false.
+]]
 
 
 --[[
@@ -705,6 +823,7 @@ local currentTaskToken = 0
 local currentTaskConnections = {}
 local debugActionGeneration = 0
 local currentDeliveryState = nil
+local currentMultiTaskState = nil
 local activeStoryAnimationTracks = {}
 local activeCutsceneAudience = nil
 local activeCutscenePayload = nil
@@ -1190,6 +1309,10 @@ local function getTaskRequired(taskConfig)
 		return tonumber(taskConfig.Duration) or 0
 	elseif taskType == "Delivery" or taskType == "ResourceDelivery" then
 		return tonumber(taskConfig.RequiredDeliveries or taskConfig.Required) or 1
+	elseif taskType == "MultiTask" then
+		local total = type(taskConfig.SubTasks) == "table" and #taskConfig.SubTasks or 0
+		local needed = math.floor(tonumber(taskConfig.RequiredSubTasks) or total)
+		return math.clamp(needed, 0, total)
 	end
 
 	return tonumber(taskConfig.Required) or 1
@@ -1209,9 +1332,61 @@ local function buildTaskState(taskConfig, taskIndex)
 
 	if taskType == "Wait" then
 		state.endsAt = Workspace:GetServerTimeNow() + state.required
+	elseif taskType == "MultiTask" then
+		-- Only plain data goes here: this table is sent to clients with TaskUpdate.
+		local sequential = string.lower(tostring(taskConfig.Order or "Any")) == "sequential"
+		state.showSubTasks = taskConfig.ShowSubTaskList ~= false
+		state.hideLockedSubTasks = taskConfig.HideLockedSubTasks == true
+		state.subTasks = {}
+		for index, subTask in ipairs(type(taskConfig.SubTasks) == "table" and taskConfig.SubTasks or {}) do
+			state.subTasks[index] = {
+				id = tostring(subTask.Id or ("SubTask" .. tostring(index))),
+				title = tostring(subTask.Title or subTask.ModelName or ("Task " .. tostring(index))),
+				done = false,
+				locked = sequential and index > 1,
+			}
+		end
 	end
 
 	return state
+end
+
+-- Undo everything a MultiTask attached to models (prompts, highlights, connections).
+-- World changes already made (replaced/removed models) are kept on purpose.
+local function releaseSubTaskBinding(entry)
+	for _, connection in ipairs(entry.connections) do
+		connection:Disconnect()
+	end
+	table.clear(entry.connections)
+
+	if entry.highlight then
+		entry.highlight:Destroy()
+		entry.highlight = nil
+	end
+
+	if entry.prompt then
+		if entry.createdPrompt then
+			entry.prompt:Destroy()
+		elseif entry.prompt.Parent then
+			entry.prompt.Enabled = false
+			entry.prompt:SetAttribute("StoryMultiTaskPrompt", nil)
+		end
+		entry.prompt = nil
+		entry.createdPrompt = false
+	end
+end
+
+local function clearMultiTaskState()
+	local state = currentMultiTaskState
+	if not state then
+		return
+	end
+
+	currentMultiTaskState = nil
+	for _, entry in ipairs(state.entries) do
+		releaseSubTaskBinding(entry)
+	end
+	table.clear(state.claimed)
 end
 
 local function clearDeliveryState(destroyStageModel)
@@ -1258,6 +1433,7 @@ local function disconnectCurrentTaskConnection()
 	table.clear(currentTaskConnections)
 
 	clearDeliveryState(false)
+	clearMultiTaskState()
 end
 
 local function trackCurrentTaskConnection(connection)
@@ -2474,6 +2650,519 @@ local function startDrawingTask(taskConfig)
 	})
 end
 
+-- ============================================================================
+-- MultiTask: one big task made of small ProximityPrompt sub-tasks.
+-- Completing a sub-task removes its model and/or spawns replacement models from
+-- the StoryTaskModels folder. Everything is validated here on the server.
+-- ============================================================================
+
+local bindSubTaskWhenReady
+local completeSubTask
+
+local function getMultiTaskSettings()
+	return CONFIG.MultiTask or {}
+end
+
+local function findStoryTaskModelTemplate(templateName)
+	if type(templateName) ~= "string" or templateName == "" then
+		return nil
+	end
+
+	local folderName = getMultiTaskSettings().ModelsFolderName or "StoryTaskModels"
+	local folders = {}
+	for _, service in ipairs({ ServerStorage, ServerScriptService }) do
+		local folder = service:FindFirstChild(folderName)
+		if folder then
+			table.insert(folders, folder)
+		end
+	end
+
+	if #folders == 0 then
+		warn("StoryHorror: Missing " .. folderName .. " folder in ServerStorage or ServerScriptService.")
+		return nil
+	end
+
+	for _, folder in ipairs(folders) do
+		local direct = folder:FindFirstChild(templateName)
+		if direct then
+			return direct
+		end
+	end
+	for _, folder in ipairs(folders) do
+		local nested = folder:FindFirstChild(templateName, true)
+		if nested then
+			return nested
+		end
+	end
+
+	warn("StoryHorror: Missing model named " .. templateName .. " inside the " .. folderName .. " folder.")
+	return nil
+end
+
+local function findLoadedOrWorkspaceRoot(rootName)
+	local record = loadedStoryMaps[rootName]
+	if record and record.instance and record.instance:IsDescendantOf(Workspace) then
+		return record.instance
+	end
+	return Workspace:FindFirstChild(rootName) or Workspace:FindFirstChild(rootName, true)
+end
+
+local function getSubTaskSearchRoot(subTask)
+	local rootName = tostring(subTask.ModelRootName or subTask.LoadedMapName or "")
+	if rootName == "" then
+		return Workspace
+	end
+	return findLoadedOrWorkspaceRoot(rootName)
+end
+
+local function isInsideReplacementOrClaimed(instance, claimed)
+	local current = instance
+	while current and current ~= Workspace do
+		if claimed[current] or current:GetAttribute("StoryMultiTaskReplacement") == true then
+			return true
+		end
+		current = current.Parent
+	end
+	return false
+end
+
+local function isUsableSubTaskTarget(instance, claimed)
+	return instance ~= nil
+		and (instance:IsA("Model") or instance:IsA("BasePart"))
+		and instance:IsDescendantOf(Workspace)
+		and not isInsideReplacementOrClaimed(instance, claimed)
+end
+
+local function findSubTaskTarget(subTask, claimed)
+	local searchRoot = getSubTaskSearchRoot(subTask)
+	if not searchRoot then
+		return nil
+	end
+
+	if subTask.ModelPath then
+		local current = searchRoot
+		for segment in string.gmatch(tostring(subTask.ModelPath), "[^/]+") do
+			current = current:FindFirstChild(segment)
+			if not current then
+				return nil
+			end
+		end
+		return isUsableSubTaskTarget(current, claimed) and current or nil
+	end
+
+	local modelName = tostring(subTask.ModelName or "")
+	if modelName == "" then
+		return nil
+	end
+
+	-- Several sub-tasks may share a ModelName; each one takes the next unclaimed model.
+	for _, descendant in ipairs(searchRoot:GetDescendants()) do
+		if descendant.Name == modelName and isUsableSubTaskTarget(descendant, claimed) then
+			return descendant
+		end
+	end
+	return nil
+end
+
+local function getSubTaskPromptParent(target, subTask)
+	if subTask.PromptPartName then
+		local holder = target:FindFirstChild(tostring(subTask.PromptPartName), true)
+		if holder and (holder:IsA("BasePart") or holder:IsA("Attachment")) then
+			return holder
+		end
+		warn("StoryHorror: " .. target:GetFullName() .. " has no BasePart/Attachment named "
+			.. tostring(subTask.PromptPartName) .. "; using its main part for the prompt.")
+	end
+	return findFirstBasePart(target)
+end
+
+local function applySubTaskPromptSettings(prompt, subTask, isNewPrompt)
+	local settings = getMultiTaskSettings()
+	-- A prompt that was already inside the model keeps its own settings unless the
+	-- sub-task config overrides them.
+	if isNewPrompt or subTask.ActionText ~= nil then
+		prompt.ActionText = tostring(subTask.ActionText or settings.DefaultActionText or "Interact")
+	end
+	if isNewPrompt or subTask.ObjectText ~= nil then
+		prompt.ObjectText = tostring(subTask.ObjectText or subTask.Title or "")
+	end
+	if isNewPrompt or subTask.HoldDuration ~= nil then
+		prompt.HoldDuration = math.clamp(tonumber(subTask.HoldDuration or settings.DefaultHoldDuration) or 0, 0, 60)
+	end
+	if isNewPrompt or subTask.MaxActivationDistance ~= nil then
+		prompt.MaxActivationDistance = math.clamp(
+			tonumber(subTask.MaxActivationDistance or settings.DefaultMaxActivationDistance) or 10, 1, 500)
+	end
+	if isNewPrompt or subTask.RequiresLineOfSight ~= nil then
+		local lineOfSight = subTask.RequiresLineOfSight
+		if lineOfSight == nil then
+			lineOfSight = settings.DefaultRequiresLineOfSight == true
+		end
+		prompt.RequiresLineOfSight = lineOfSight == true
+	end
+	if subTask.KeyboardKeyCode then
+		local ok, keyCode = pcall(function()
+			return Enum.KeyCode[tostring(subTask.KeyboardKeyCode)]
+		end)
+		if ok and keyCode then
+			prompt.KeyboardKeyCode = keyCode
+		else
+			warn("StoryHorror: Unknown KeyboardKeyCode " .. tostring(subTask.KeyboardKeyCode))
+		end
+	end
+end
+
+local function isSubTaskAvailable(state, entry)
+	if entry.done then
+		return false
+	end
+	if not state.sequential then
+		return true
+	end
+	for _, other in ipairs(state.entries) do
+		if not other.done then
+			return other == entry
+		end
+	end
+	return false
+end
+
+local function refreshSubTaskAvailability(state)
+	for index, entry in ipairs(state.entries) do
+		local available = isSubTaskAvailable(state, entry)
+		if entry.prompt then
+			entry.prompt.Enabled = available
+		end
+		if entry.highlight then
+			entry.highlight.Enabled = available
+		end
+		local info = state.taskState.subTasks and state.taskState.subTasks[index]
+		if info then
+			info.done = entry.done
+			info.locked = not entry.done and not available
+		end
+	end
+end
+
+local function shouldHighlightSubTask(state, subTask)
+	if subTask.Highlight ~= nil then
+		return subTask.Highlight == true
+	end
+	return state.taskConfig.Highlight == true
+end
+
+local function onSubTaskTriggered(state, entry, player)
+	if currentMultiTaskState ~= state or entry.done or currentTask ~= state.taskState then
+		return
+	end
+	if not player or player.Parent ~= Players or not activeStoryPlayers[player] then
+		return
+	end
+	if not isSubTaskAvailable(state, entry) then
+		return
+	end
+
+	local subTask = entry.config
+	local requiredToolName = subTask.RequiredToolName and tostring(subTask.RequiredToolName)
+	if requiredToolName then
+		local tool = playerHasTool(player, requiredToolName)
+		if not tool then
+			fireUi(player, "Message", { text = subTask.MissingToolMessage or ("You need: " .. requiredToolName) })
+			return
+		end
+		if subTask.ConsumeTool == true then
+			tool:Destroy()
+		end
+	end
+
+	completeSubTask(state, entry, player)
+end
+
+local function bindSubTask(state, entry, target)
+	local subTask = entry.config
+	local prompt = nil
+	local isNewPrompt = false
+
+	if subTask.UseExistingPrompt ~= false then
+		prompt = target:FindFirstChildWhichIsA("ProximityPrompt", true)
+	end
+
+	if prompt then
+		applySubTaskPromptSettings(prompt, subTask, false)
+	else
+		local promptParent = getSubTaskPromptParent(target, subTask)
+		if not promptParent then
+			warn("StoryHorror: Sub-task " .. entry.id .. " model " .. target:GetFullName() .. " has no BasePart for a ProximityPrompt.")
+			return false
+		end
+		prompt = Instance.new("ProximityPrompt")
+		prompt.Name = "StoryMultiTaskPrompt"
+		isNewPrompt = true
+		applySubTaskPromptSettings(prompt, subTask, true)
+		prompt.Parent = promptParent
+	end
+
+	if getMultiTaskSettings().HidePromptsFromNonStoryPlayers ~= false then
+		-- StoryClient hides prompts with this attribute from players outside the story.
+		prompt:SetAttribute("StoryMultiTaskPrompt", true)
+	end
+
+	entry.target = target
+	entry.prompt = prompt
+	entry.createdPrompt = isNewPrompt
+	state.claimed[target] = entry
+
+	table.insert(entry.connections, prompt.Triggered:Connect(function(player)
+		onSubTaskTriggered(state, entry, player)
+	end))
+
+	table.insert(entry.connections, target.Destroying:Connect(function()
+		-- The model (or the map holding it) was removed before the sub-task was done.
+		-- Look for it again, for example when the map is loaded again.
+		if entry.done or currentMultiTaskState ~= state then
+			return
+		end
+		state.claimed[target] = nil
+		entry.target = nil
+		releaseSubTaskBinding(entry)
+		task.defer(bindSubTaskWhenReady, state, entry)
+	end))
+
+	if shouldHighlightSubTask(state, subTask) then
+		local color = subTask.HighlightColor or state.taskConfig.HighlightColor or getMultiTaskSettings().DefaultHighlightColor
+		if typeof(color) ~= "Color3" then
+			color = Color3.fromRGB(255, 215, 90)
+		end
+		local highlight = Instance.new("Highlight")
+		highlight.Name = "StoryMultiTaskHighlight"
+		highlight.Adornee = target
+		highlight.DepthMode = Enum.HighlightDepthMode.Occluded
+		highlight.FillColor = color
+		highlight.FillTransparency = 0.85
+		highlight.OutlineColor = color
+		highlight.OutlineTransparency = 0
+		highlight.Parent = target
+		entry.highlight = highlight
+	end
+
+	refreshSubTaskAvailability(state)
+	return true
+end
+
+bindSubTaskWhenReady = function(state, entry)
+	local subTask = entry.config
+	if not subTask.ModelName and not subTask.ModelPath then
+		warn("StoryHorror: Sub-task " .. entry.id .. " needs a ModelName or ModelPath.")
+		return
+	end
+
+	-- StartActions may load the map with a Delay, so keep looking until the model exists.
+	local warnAfter = tonumber(subTask.WaitForModelSeconds or getMultiTaskSettings().WaitForModelWarnSeconds) or 10
+	local startedAt = os.clock()
+	local warned = false
+	while currentMultiTaskState == state and not entry.done and not entry.target do
+		local target = findSubTaskTarget(subTask, state.claimed)
+		if target then
+			bindSubTask(state, entry, target)
+			return
+		end
+		if not warned and os.clock() - startedAt >= warnAfter then
+			warned = true
+			warn("StoryHorror: Sub-task " .. entry.id .. " is still waiting for "
+				.. tostring(subTask.ModelPath or subTask.ModelName)
+				.. (subTask.ModelRootName and (" inside " .. tostring(subTask.ModelRootName)) or " in Workspace")
+				.. ". Is its map loaded? (still searching)")
+		end
+		task.wait(warned and 1 or 0.25)
+	end
+end
+
+local function getReplacementParent(subTask, oldParent)
+	local parentName = subTask.ReplacementParentName
+	if parentName then
+		local parent = findLoadedOrWorkspaceRoot(tostring(parentName))
+		if parent then
+			return parent
+		end
+		warn("StoryHorror: Missing ReplacementParentName " .. tostring(parentName) .. "; using the old model's parent.")
+	end
+	if oldParent and (oldParent == Workspace or oldParent:IsDescendantOf(Workspace)) then
+		return oldParent
+	end
+	return Workspace
+end
+
+local function getReplacementGroup(subTask, parent)
+	local loadedName = subTask.LoadedName and tostring(subTask.LoadedName)
+	if not loadedName then
+		return nil
+	end
+
+	local record = loadedStoryMaps[loadedName]
+	if record and not (record.instance and record.instance.Parent) then
+		loadedStoryMaps[loadedName] = nil
+		record = nil
+	end
+
+	if record then
+		if record.instance:GetAttribute("StoryMultiTaskGroup") then
+			return record.instance
+		end
+		warn("StoryHorror: LoadedName " .. loadedName .. " is already used by a loaded map; the replacement is not registered under it.")
+		return nil
+	end
+
+	local group = Instance.new("Folder")
+	group.Name = loadedName
+	group:SetAttribute("StoryMultiTaskGroup", true)
+	group:SetAttribute("StoryMultiTaskReplacement", true)
+	group.Parent = parent
+	loadedStoryMaps[loadedName] = {
+		instance = group,
+		originalParent = nil,
+		mapName = "StoryTaskModels:" .. loadedName,
+	}
+	return group
+end
+
+local function spawnSubTaskReplacements(subTask, oldPivot, oldParent)
+	local names = subTask.ReplaceWith
+	if type(names) == "string" then
+		names = { names }
+	end
+	if type(names) ~= "table" or #names == 0 then
+		return
+	end
+
+	local placement = string.lower(tostring(subTask.ReplacementPosition or "Original"))
+	if placement ~= "original" and placement ~= "target" then
+		warn("StoryHorror: Unknown ReplacementPosition " .. tostring(subTask.ReplacementPosition) .. "; using Original.")
+		placement = "original"
+	end
+	local offset = typeof(subTask.ReplacementOffset) == "CFrame" and subTask.ReplacementOffset or nil
+	local parent = getReplacementParent(subTask, oldParent)
+	local group = getReplacementGroup(subTask, parent)
+
+	for _, templateName in ipairs(names) do
+		local template = findStoryTaskModelTemplate(tostring(templateName))
+		local clone = template and template:Clone()
+		if template and not clone then
+			warn("StoryHorror: " .. template:GetFullName() .. " could not be cloned (is Archivable off?).")
+		end
+		if clone then
+			clone:SetAttribute("StoryMultiTaskReplacement", true)
+			if clone:IsA("Model") or clone:IsA("BasePart") then
+				if placement == "target" or offset then
+					local cframe = placement == "target" and oldPivot or getInstanceCFrame(clone)
+					setModelOrPartCFrame(clone, offset and (cframe * offset) or cframe)
+				end
+			elseif placement == "target" or offset then
+				warn("StoryHorror: " .. template.Name .. " is not a Model or BasePart, so it stays where it was built.")
+			end
+			clone.Parent = group or parent
+			if refreshHarvestingRoot then
+				refreshHarvestingRoot(clone)
+			end
+		end
+	end
+end
+
+local function applySubTaskWorldChange(subTask, target)
+	local oldPivot = getInstanceCFrame(target)
+	local oldParent = target.Parent
+	local generation = debugActionGeneration
+
+	local function swap()
+		spawnSubTaskReplacements(subTask, oldPivot, oldParent)
+		if subTask.KeepOriginal ~= true and target.Parent then
+			target:Destroy()
+		end
+	end
+
+	local delaySeconds = tonumber(subTask.ReplaceDelay) or 0
+	if delaySeconds > 0 then
+		task.delay(delaySeconds, function()
+			if generation == debugActionGeneration then
+				swap()
+			end
+		end)
+	else
+		swap()
+	end
+end
+
+completeSubTask = function(state, entry, player)
+	if currentMultiTaskState ~= state or entry.done then
+		return
+	end
+
+	entry.done = true
+	state.completed += 1
+
+	local subTask = entry.config
+	local target = entry.target
+	-- Keep the target claimed so another sub-task with the same ModelName cannot take it.
+	releaseSubTaskBinding(entry)
+	if target then
+		applySubTaskWorldChange(subTask, target)
+	elseif subTask.ReplaceWith then
+		warn("StoryHorror: Sub-task " .. entry.id .. " was completed before its model was found; nothing was replaced.")
+	end
+	runTaskActions(subTask.Actions)
+
+	local taskState = state.taskState
+	taskState.progress = state.completed
+	refreshSubTaskAvailability(state)
+
+	local message = subTask.CompleteMessage
+	if message ~= false then
+		local playerName = player and player.DisplayName or "Someone"
+		message = tostring(message or (tostring(subTask.Title or "Task") .. " - done"))
+		message = string.gsub(message, "{player}", function()
+			return playerName
+		end)
+		fireUiToStoryPlayers("Message", { text = message })
+	end
+	fireUiToStoryPlayers("TaskUpdate", taskState)
+
+	if currentTask == taskState and state.completed >= taskState.required then
+		completeCurrentTask(state.taskConfig.CompleteMessage or "All tasks are done.")
+	end
+end
+
+local function startMultiTask(taskConfig, taskState)
+	local subTasks = type(taskConfig.SubTasks) == "table" and taskConfig.SubTasks or {}
+	if #subTasks == 0 or taskState.required <= 0 then
+		warn("StoryHorror: MultiTask " .. taskState.taskId .. " has no SubTasks to do; completing it.")
+		completeCurrentTask(taskConfig.CompleteMessage)
+		return
+	end
+
+	local state = {
+		taskConfig = taskConfig,
+		taskState = taskState,
+		entries = {},
+		claimed = {},
+		completed = 0,
+		sequential = string.lower(tostring(taskConfig.Order or "Any")) == "sequential",
+	}
+	currentMultiTaskState = state
+
+	for index, subTask in ipairs(subTasks) do
+		table.insert(state.entries, {
+			config = subTask,
+			id = taskState.subTasks[index].id,
+			index = index,
+			done = false,
+			connections = {},
+		})
+	end
+
+	for _, entry in ipairs(state.entries) do
+		task.spawn(bindSubTaskWhenReady, state, entry)
+	end
+end
+
 startTaskByIndex = function(taskIndex)
 	local taskConfig = getTaskAt(taskIndex)
 	if not taskConfig then
@@ -2499,6 +3188,8 @@ startTaskByIndex = function(taskIndex)
 		startPlayerToolsTask(taskConfig, currentTask)
 	elseif taskType == "Delivery" or taskType == "ResourceDelivery" then
 		prepareDeliveryTask(taskConfig)
+	elseif taskType == "MultiTask" then
+		startMultiTask(taskConfig, currentTask)
 	elseif taskType == "Wait" then
 		local duration = tonumber(taskConfig.Duration) or 0
 		task.delay(duration, function()
@@ -2703,6 +3394,26 @@ Players.PlayerAdded:Connect(function(player)
 			else
 				fireUi(player, "Message", { text = "Start the story before skipping a task." })
 			end
+		elseif command == "storysubskip" then
+			-- Completes one MultiTask sub-task (the next open one, or the given Id/number).
+			local state = currentMultiTaskState
+			if not state or not activeStoryPlayers[player] then
+				fireUi(player, "Message", { text = "There is no MultiTask running right now." })
+				return
+			end
+			local wantedIndex = tonumber(argument)
+			local entry = nil
+			for index, candidate in ipairs(state.entries) do
+				if not candidate.done and (argument == "" or index == wantedIndex or candidate.id == argument) then
+					entry = candidate
+					break
+				end
+			end
+			if not entry then
+				fireUi(player, "Message", { text = "Unknown or already finished sub-task." })
+				return
+			end
+			completeSubTask(state, entry, player)
 		elseif command == "storytask" then
 			local taskIndex = resolveTaskIndex(argument)
 			if not taskIndex then
