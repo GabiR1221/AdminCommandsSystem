@@ -44,8 +44,8 @@ local CONFIG = {
 	-- grant itself testing access. Keep Enabled false in the published game.
 	Testing = {
 		Enabled = true,
-		StudioOnly = true,
-		AllowedUserIds = {}, -- Required if StudioOnly is false, e.g. { 12345678 }.
+		StudioOnly = false,
+		AllowedUserIds = {852301684}, -- Required if StudioOnly is false, e.g. { 12345678 }.
 		BypassPoints = true,
 		--StartTask = 1, -- A 1-based number or exact task Id, such as "DrawSigil".
 		AllowChatCommands = true, -- /storytask <number-or-id> and /storyskip
@@ -56,6 +56,8 @@ local CONFIG = {
 	-- removed tools do not return after a respawn.
 	RemoveToolsWhenStoryStarts = false,
 	RemoveToolsFromStarterGear = false,
+	StoryToolsFolderName = "StoryTools",
+	ShopToolsFolderName = "ShopTools", -- Fallback for GiveTool, including FishingRod.
 
 	-- Collectible spawning. Put invisible anchored Parts in Workspace.StoryCollectibleSpawns.
 	SpawnPointsFolderName = "StoryCollectibleSpawns",
@@ -148,7 +150,9 @@ local CONFIG = {
 	-- Data-driven story tasks. ResourceDelivery consumes independently-created tagged resources;
 	-- Delivery remains available for the old cloned-item/progressive-stage workflow.
 	-- StartActions run when a task begins. EndActions run after that task completes.
-	-- Supported actions: Fade, Teleport, LoadMap, UnloadMap, UnloadAllMaps, Conversation, Cutscene, CloseCutscene, PlayAnimation, StopAnimation, CloseDrawing, CloseConversation, Message, PlaySound, SetLighting.
+	-- Supported actions: Fade, Teleport, LoadMap, UnloadMap, UnloadAllMaps, Conversation, Cutscene, CloseCutscene,
+	-- PlayAnimation, StopAnimation, CloseDrawing, CloseConversation, Message, PlaySound, SetLighting, SetUIVisible, GiveTool, RemoveTool.
+	-- See FISHING_AND_STORY_SETUP.md for PlayerTools tasks and examples.
 	Tasks = {
 		{
 			Id = "FirstTask",
@@ -264,6 +268,7 @@ local CONFIG = {
 			StartActions = {
 				{ Type = "Fade", FadeInSeconds = 1, HoldSeconds = 3, FadeOutSeconds = 1, Text = "Dupa ceva timp...." },
 				{ Type = "LoadMap", MapName = "TacauCityResidence", LoadedName = "Tacaul", Delay = 1 },
+				{ Type = "LoadMap", MapName = "PatNormal", LoadedName = "Tacaul", Delay = 1 },
 				{ Type = "Teleport", PartName = "Task4TeleportPart", Delay = 1.4 },
 				{ Type = "SetUIVisible", Visible = true, Delay = 3, Elements = { "Task", "Notifications" } },
 			},
@@ -498,6 +503,16 @@ local CONFIG = {
 				{ Type = "UnLoadMap", MapName = "DoamnaNDupaNoaptea1", LoadedName = "DoamnaNNoaptea1", Delay = 1 },
 			},
 		},
+		--[[
+		{
+	Type = "Conversation",
+	CameraPartName = "TeacherCamera", -- Optional opening shot.
+	Pages = {
+		{ Text = "Did everyone catch a fish?", Duration = 3 },
+		{ Text = "We did!", Duration = 2, CameraPartName = "StudentCamera" },
+		{ Text = "Then let's head back.", Duration = 3, CameraPartName = "TeacherCamera" },
+	},
+},]]
 		{
 			Id = "DupaParteaCealalta",
 			Type = "Wait",
@@ -506,49 +521,35 @@ local CONFIG = {
 			Duration = 15,
 			StartActions = {
 				{ Type = "Teleport", PartName = "Task4TeleportPart", Delay = 1.4 },
-				{ Type = "LoadMap", MapName = "DoamnaN", LoadedName = "DoamnaNLoaded", Delay = 1 },
-				{ Type = "LoadMap", MapName = "Garbage", LoadedName = "Gunoi", Delay = 1 },
+				{ Type = "LoadMap", MapName = "DoamnaNBarca", LoadedName = "DoamnaNBarcaLoaded", Delay = 0.5 },
 				{
-					Type = "Conversation",
-					Delay = 3,
-					CameraPartName = "Task4CameraPart",
-					TypewriterSpeed = 0.035,
-					Pages = {
-						{ Text = "CURATATI GUNOI SCLAVILOR", Duration = 3 },
-					},
+					Type = "PlayAnimation",---Dai lu merius sa puna animatia in animation object ca sa mearga...
+					ModelName = "DoamnaN",
+					AnimationName = "BarcaAnimation",
+					ModelRootName = "DoamnaNBarcaLoaded", -- must match LoadMap.LoadedName
+					TrackName = "barca1animation", -- unique ID used to stop/replace this track
+					Looped = true,
+					Speed = 1,
+					FadeTime = 0.25,
+					Priority = "Action",
+					Duration = 15,        -- optional; automatically stops after 8 seconds or = Duration
+					Delay = 1
 				},
-				{ Type = "SetUIVisible", Visible = false, Elements = { "Task", "Notifications" } },
-			},
-		},
-		{
-			Id = "CuratatiTacaul",
-			Type = "Wait",
-			Title = "Curatati tacaul",
-			Description = "alup",
-			Duration = 10, ------------------------------------------CODEX Pt FISHING IN LOCUITOR
-			StartActions = {
-				{ Type = "SetUIVisible", Visible = true, Delay = 3, Elements = { "Task", "Notifications" } },
-			},
-		},
-		{
-			Id = "DialogInainteDeInvitati",
-			Type = "Wait",
-			Title = "Dialog cu DoamnaN",
-			Description = "...",
-			Duration = 13,
-			StartActions = {
 				{
 					Type = "Conversation",
 					Delay = 1,
-					CameraPartName = "Task4CameraPart",
+					CameraPartName = "Barca1CameraPart",
 					TypewriterSpeed = 0.035,
 					Pages = {
 						{ Text = "Bunnn....", Duration = 4 },
-						{ Text = "Mi se pare mie sau se aude ceva din departare? Cred ca au venit invitatii speciali", Duration = 4 },
-						{ Text = "Domnule Dutu, fi amabil si du-te si fa-le cu mana la invitatii speciali", Duration = 4 },
+						{ Text = "Sper ca ati trecut de stagiul somnolentei pentru ca vom merge impreuna la-", Duration = 4 },
 					},
 				},
 				{ Type = "SetUIVisible", Visible = false, Elements = { "Task", "Notifications" } },
+			},
+			EndActions = {
+				{ Type = "RemoveTool", ToolName = "FishingRod", Audience = "StoryPlayers" },
+				{ Type = "UnLoadMap", MapName = "DoamnaNBarca", LoadedName = "DoamnaNBarcaLoaded"},
 			},
 		},
 		{
@@ -598,6 +599,20 @@ local CONFIG = {
 				{ Type = "SetUIVisible", Visible = true, Elements = { "Task", "Notifications" } },
 				{ Type = "UnLoadMap", MapName = "Invitatii", LoadedName = "InvitatiiLoaded"},
 				--{ Type = "PlaySound", SoundName = "RelicCompleteSound", PlayCount = 3, PlayInterval = 2 },
+			},
+		},
+		{
+			Id = "PrindePesti",
+			Type = "PlayerTools", 
+			Title = "Prinde pesti pentru a face rost de bani pentru cele necesare: Flashlight,",
+			Description = "alup",
+			ToolNames = { "Flashlight", "Fish", },
+			StartActions = {
+				{ Type = "GiveTool", ToolName = "FishingRod", Audience = "StoryPlayers" },
+				{ Type = "SetUIVisible", Visible = true, Delay = 3, Elements = { "Task", "Notifications" } },
+			},
+			EndActions = {
+				{ Type = "UnLoadMap", MapName = "DoamnaNBarca", LoadedName = "DoamnaNBarcaLoaded"},
 			},
 		},
 		{
@@ -697,6 +712,7 @@ local cutsceneStreamingModes = {}
 local activeCutsceneFocus = nil
 local cutsceneFocusPlayers = {}
 local storyClientReadyAt = {}
+local pendingStoryToolGrants = {}
 local refreshHarvestingRoot
 
 local runtimeFolder = Workspace:FindFirstChild(CONFIG.RuntimeFolderName)
@@ -1166,7 +1182,9 @@ end
 
 local function getTaskRequired(taskConfig)
 	local taskType = getTaskType(taskConfig)
-	if taskType == "Drawing" then
+	if taskType == "PlayerTools" and taskConfig.Audience == "AllPlayers" then
+		return #Players:GetPlayers()
+	elseif taskType == "Drawing" or taskType == "PlayerTools" then
 		return storyPlayerCount()
 	elseif taskType == "Wait" then
 		return tonumber(taskConfig.Duration) or 0
@@ -1398,8 +1416,8 @@ local function loadStoryMap(mapName, loadedName)
 	return true
 end
 
-local function getPartCFramePayload(partName)
-	local part = Workspace:FindFirstChild(partName)
+local function getPartCFramePayload(partName, searchDescendants)
+	local part = Workspace:FindFirstChild(partName) or (searchDescendants and Workspace:FindFirstChild(partName, true))
 	if not part or not part:IsA("BasePart") then
 		warn("StoryHorror: Missing camera BasePart named " .. tostring(partName))
 		return nil
@@ -1411,11 +1429,18 @@ end
 local function fireConversation(action)
 	local payload = {
 		typewriterSpeed = tonumber(action.TypewriterSpeed) or 0.035,
-		pages = action.Pages or {},
+		pages = {},
 	}
 
 	if action.CameraPartName then
-		payload.cameraCFrame = getPartCFramePayload(action.CameraPartName)
+		payload.cameraCFrame = getPartCFramePayload(action.CameraPartName, true)
+	end
+	for index, page in ipairs(action.Pages or {}) do
+		local pagePayload = table.clone(page)
+		if page.CameraPartName then
+			pagePayload.cameraCFrame = getPartCFramePayload(page.CameraPartName, true)
+		end
+		payload.pages[index] = pagePayload
 	end
 
 	fireUiToStoryPlayers("ConversationStart", payload)
@@ -1854,6 +1879,97 @@ local function setLightingFromSkybox(skyboxName)
 	end
 end
 
+local function getConfiguredToolNames(config)
+	return config.ToolNames or { config.ToolName }
+end
+
+local function findNamedTool(container, name)
+	if not container then return nil end
+	for _, child in ipairs(container:GetChildren()) do
+		if child.Name == name and child:IsA("Tool") then return child end
+	end
+	return nil
+end
+
+local function playerHasTool(player, name)
+	return findNamedTool(player:FindFirstChildOfClass("Backpack"), name)
+		or findNamedTool(player.Character, name)
+end
+
+local function giveStoryTool(player, template, persistOnRespawn)
+	local name = template.Name
+	local starterGear = persistOnRespawn and player:FindFirstChildOfClass("StarterGear")
+	if starterGear and not findNamedTool(starterGear, name) then
+		template:Clone().Parent = starterGear
+	end
+
+	local backpack = player:FindFirstChildOfClass("Backpack")
+	if backpack then
+		if not playerHasTool(player, name) then template:Clone().Parent = backpack end
+		return
+	end
+
+	-- A player may be between characters when the action runs.
+	local pending = pendingStoryToolGrants[player] or {}
+	pendingStoryToolGrants[player] = pending
+	if pending[name] then return end
+	local grant = {}
+	pending[name] = grant
+	task.spawn(function()
+		local newBackpack = player:WaitForChild("Backpack", 10)
+		if pendingStoryToolGrants[player] ~= pending or pending[name] ~= grant then return end
+		pending[name] = nil
+		if next(pending) == nil then pendingStoryToolGrants[player] = nil end
+		if player.Parent == Players and newBackpack and newBackpack.Parent == player
+			and newBackpack:IsA("Backpack") and not playerHasTool(player, name) then
+			local tool = template:Clone()
+			if tool then tool.Parent = newBackpack end
+		end
+	end)
+end
+
+local function changePlayerTools(action, give)
+	local names = getConfiguredToolNames(action)
+	if type(names) ~= "table" or #names == 0 then
+		warn("StoryHorror: " .. action.Type .. " requires ToolName or ToolNames.")
+		return
+	end
+
+	local templates = {}
+	if give then
+		local storyTools = ServerStorage:FindFirstChild(CONFIG.StoryToolsFolderName)
+		local shopTools = ServerStorage:FindFirstChild(CONFIG.ShopToolsFolderName)
+		for _, name in ipairs(names) do
+			local template = findNamedTool(storyTools, name) or findNamedTool(shopTools, name)
+			if template and template.Archivable then
+				table.insert(templates, template)
+			else
+				warn("StoryHorror: GiveTool needs a cloneable Tool template named " .. tostring(name))
+			end
+		end
+	end
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		if action.Audience ~= "StoryPlayers" or activeStoryPlayers[player] then
+			if give then
+				for _, template in ipairs(templates) do giveStoryTool(player, template, action.PersistOnRespawn == true) end
+			else
+				local pending = pendingStoryToolGrants[player]
+				if pending then
+					for _, name in ipairs(names) do pending[name] = nil end
+					if next(pending) == nil then pendingStoryToolGrants[player] = nil end
+				end
+				local containers = { player.Character, player:FindFirstChildOfClass("Backpack"), player:FindFirstChildOfClass("StarterGear") }
+				for _, container in pairs(containers) do
+					for _, child in ipairs(container:GetChildren()) do
+						if child:IsA("Tool") and table.find(names, child.Name) then child:Destroy() end
+					end
+				end
+			end
+		end
+	end
+end
+
 local function runTaskAction(action)
 	local actionType = string.lower(tostring(action.Type or ""))
 	if actionType == "fade" then
@@ -1871,6 +1987,8 @@ local function runTaskAction(action)
 		unloadStoryMap(action.LoadedName or action.Name)
 	elseif actionType == "unloadallmaps" then
 		unloadAllStoryMaps()
+	elseif actionType == "givetool" or actionType == "removetool" then
+		changePlayerTools(action, actionType == "givetool")
 	elseif actionType == "conversation" then
 		fireConversation(action)
 	elseif actionType == "cutscene" then
@@ -1950,9 +2068,48 @@ local function completeCurrentTask(message)
 
 	currentTask = nil
 	currentTaskToken += 1
+	local advanceToken = currentTaskToken
 	local nextTaskDelay = tonumber(taskConfig and taskConfig.NextTaskDelay) or 0
 	task.delay(nextTaskDelay, function()
-		startTaskByIndex(finishedTask.taskIndex + 1)
+		if currentTaskToken == advanceToken then startTaskByIndex(finishedTask.taskIndex + 1) end
+	end)
+end
+
+local function startPlayerToolsTask(taskConfig, state)
+	local names = getConfiguredToolNames(taskConfig)
+	if type(names) ~= "table" or #names == 0 then
+		warn("StoryHorror: PlayerTools task " .. state.taskId .. " requires ToolName or ToolNames.")
+		return
+	end
+
+	task.spawn(function()
+		while currentTask == state do
+			local ready, total = 0, 0
+			for _, player in ipairs(Players:GetPlayers()) do
+				if taskConfig.Audience == "AllPlayers" or activeStoryPlayers[player] then
+					total += 1
+					local hasAllTools = true
+					for _, name in ipairs(names) do
+						if not playerHasTool(player, name) then
+							hasAllTools = false
+							break
+						end
+					end
+					if hasAllTools then ready += 1 end
+				end
+			end
+
+			if ready ~= state.progress or total ~= state.required then
+				state.progress = ready
+				state.required = total
+				fireUiToStoryPlayers("TaskUpdate", state)
+			end
+			if total > 0 and ready == total then
+				completeCurrentTask()
+				return
+			end
+			task.wait(0.25)
+		end
 	end)
 end
 
@@ -2338,6 +2495,8 @@ startTaskByIndex = function(taskIndex)
 		prepareWaypointTask(taskConfig)
 	elseif taskType == "Drawing" then
 		startDrawingTask(taskConfig)
+	elseif taskType == "PlayerTools" then
+		startPlayerToolsTask(taskConfig, currentTask)
 	elseif taskType == "Delivery" or taskType == "ResourceDelivery" then
 		prepareDeliveryTask(taskConfig)
 	elseif taskType == "Wait" then
@@ -2572,6 +2731,7 @@ end)
 
 Players.PlayerRemoving:Connect(function(player)
 	storyClientReadyAt[player] = nil
+	pendingStoryToolGrants[player] = nil
 	cutsceneFocusPlayers[player] = nil
 	playerData[player] = nil
 	registeredPlayers[player] = nil
