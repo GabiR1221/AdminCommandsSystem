@@ -31,6 +31,10 @@ local UI_CONFIG = {
 	SubTaskLockedColor = "#8A8A8A",
 	SubTaskDonePrefix = "[x] ",
 	SubTaskOpenPrefix = "[ ] ",
+	-- Coins UI. Hidden until the story server runs ShowCoins (or SetUIVisible with "Coins").
+	CurrencyFolderName = "CurrencyData", -- Must match ShopServerScript CONFIG.CurrencyFolderName.
+	CurrencyName = "Coins", -- Must match ShopServerScript CONFIG.CurrencyName.
+	CoinsText = "Monede: %d",
 }
 
 local points = 0
@@ -205,6 +209,12 @@ local countdownLabel = gui:WaitForChild("CountdownLabel")
 local taskLabel = gui:WaitForChild("TaskLabel")
 local notificationLabel = gui:WaitForChild("NotificationLabel")
 
+-- Created separately so it is also added to a StoryHorrorGui that already existed.
+local coinsLabel = gui:FindFirstChild("CoinsLabel")
+	or createLabel(gui, "CoinsLabel", UDim2.new(0, 200, 0, 44), UDim2.new(0, 18, 0, 76), 18)
+coinsLabel.TextColor3 = Color3.fromRGB(255, 214, 92)
+local coinsValue = nil
+
 -- The MultiTask checklist can be several lines long, so the task box grows downward.
 taskLabel.AutomaticSize = Enum.AutomaticSize.Y
 taskLabel.RichText = true
@@ -218,6 +228,7 @@ local elementVisibility = {
 	Task = true,
 	Notifications = true,
 	Drawing = true,
+	Coins = false, -- Off until the story shows it.
 }
 
 local function elementIsEnabled(name)
@@ -244,6 +255,7 @@ local function applyUiVisibility(payload)
 	if task2Gui then
 		task2Gui.Visible = elementIsEnabled("Drawing")
 	end
+	coinsLabel.Visible = elementIsEnabled("Coins")
 end
 
 local function showNotification(text)
@@ -261,6 +273,30 @@ local function updateCollectibleCounter()
 	collectibleCounter.Text = string.format("Bani: %d / %d", points, required)
 	collectibleCounter.Visible = elementIsEnabled("Points")
 end
+
+local function updateCoinsLabel(flash)
+	local amount = coinsValue and tonumber(coinsValue.Value) or 0
+	coinsLabel.Text = string.format(UI_CONFIG.CoinsText, amount)
+	coinsLabel.Visible = elementIsEnabled("Coins")
+	if flash and coinsLabel.Visible then
+		coinsLabel.TextColor3 = Color3.fromRGB(140, 255, 150)
+		TweenService:Create(coinsLabel, TweenInfo.new(0.6), { TextColor3 = Color3.fromRGB(255, 214, 92) }):Play()
+	end
+end
+
+-- The shop creates Player.CurrencyData.Coins; follow it whenever it appears or changes.
+task.spawn(function()
+	local folder = player:WaitForChild(UI_CONFIG.CurrencyFolderName)
+	local value = folder:WaitForChild(UI_CONFIG.CurrencyName)
+	coinsValue = value
+	local lastAmount = tonumber(value.Value) or 0
+	updateCoinsLabel(false)
+	value.Changed:Connect(function()
+		local amount = tonumber(value.Value) or 0
+		updateCoinsLabel(amount > lastAmount)
+		lastAmount = amount
+	end)
+end)
 
 local function escapeRichText(text)
 	return (tostring(text or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))

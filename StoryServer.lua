@@ -172,7 +172,13 @@ local CONFIG = {
 	-- StartActions run when a task begins. EndActions run after that task completes.
 	-- Task types: Waypoint, Wait, Instant, Drawing, PlayerTools, Delivery, ResourceDelivery, MultiTask.
 	-- Supported actions: Fade, Teleport, LoadMap, UnloadMap, UnloadAllMaps, Conversation, Cutscene, CloseCutscene,
-	-- PlayAnimation, StopAnimation, CloseDrawing, CloseConversation, Message, PlaySound, SetLighting, SetUIVisible, GiveTool, RemoveTool.
+	-- PlayAnimation, StopAnimation, CloseDrawing, CloseConversation, Message, PlaySound, SetLighting, SetUIVisible, GiveTool, RemoveTool,
+	-- ShowCoins, HideCoins.
+	-- Coins UI (the shop's Coins currency) is hidden until a story action shows it:
+	--   { Type = "ShowCoins" }                     -- show it to story players
+	--   { Type = "ShowCoins", Audience = "AllPlayers" }
+	--   { Type = "HideCoins" }
+	--   { Type = "SetUIVisible", Visible = true, Elements = { "Coins" } } -- same as ShowCoins
 	-- See FISHING_AND_STORY_SETUP.md for PlayerTools tasks and examples.
 	Tasks = {
 		{
@@ -2268,6 +2274,13 @@ local function runTaskAction(action)
 		playStorySound(action)
 	elseif actionType == "setlighting" then
 		setLightingFromSkybox(action.SkyboxName or action.Name)
+	elseif actionType == "showcoins" or actionType == "hidecoins" then
+		local payload = { visible = actionType == "showcoins", elements = { "Coins" } }
+		if action.Audience == "AllPlayers" then
+			fireUiToAllPlayers("UIVisibility", payload)
+		else
+			fireUiToStoryPlayers("UIVisibility", payload)
+		end
 	elseif actionType == "setuivisible" or actionType == "hideui" or actionType == "showui" then
 		local visible = action.Visible
 		if actionType == "hideui" then
