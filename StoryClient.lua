@@ -3,6 +3,7 @@
 	Place this LocalScript in StarterPlayerScripts or StarterGui.
 
 	Displays story UI and plays local camera/actor cutscene visuals.
+	MultiTask tasks show a checklist of their sub-tasks under the task description.
 	The server still validates everything, so exploiters cannot start the story without enough points.
 ]]
 
@@ -25,6 +26,11 @@ local UI_CONFIG = {
 	ScreenGuiName = "StoryHorrorGui",
 	StoryStartPartName = "StoryStartPart",
 	NotificationSeconds = 4,
+	-- Checklist colours for MultiTask sub-tasks (hex, used with RichText).
+	SubTaskDoneColor = "#7CD67C",
+	SubTaskLockedColor = "#8A8A8A",
+	SubTaskDonePrefix = "[x] ",
+	SubTaskOpenPrefix = "[ ] ",
 }
 
 local points = 0
@@ -32,6 +38,7 @@ local required = 0
 local pointsUiUnlocked = false
 local countdownEndsAt = nil
 local taskState = nil
+local isInStory = false
 local notificationHideAt = 0
 local task2Gui = nil
 local task2DrawingFrame = nil
@@ -198,6 +205,10 @@ local countdownLabel = gui:WaitForChild("CountdownLabel")
 local taskLabel = gui:WaitForChild("TaskLabel")
 local notificationLabel = gui:WaitForChild("NotificationLabel")
 
+-- The MultiTask checklist can be several lines long, so the task box grows downward.
+taskLabel.AutomaticSize = Enum.AutomaticSize.Y
+taskLabel.RichText = true
+
 -- A server story action can suppress the complete GUI or selected elements.
 -- Internal state continues updating while hidden, so showing it later restores
 -- the current task/countdown rather than stale text.
@@ -251,6 +262,10 @@ local function updateCollectibleCounter()
 	collectibleCounter.Visible = elementIsEnabled("Points")
 end
 
+local function escapeRichText(text)
+	return (tostring(text or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+end
+
 local function updateTaskLabel()
 	if not taskState then
 		taskLabel.Visible = false
@@ -263,12 +278,29 @@ local function updateTaskLabel()
 		progressText = string.format("Timp ramas: %02d:%02d", math.floor(remaining / 60), remaining % 60)
 	end
 
-	taskLabel.Text = string.format(
-		"%s\n%s\n%s",
-		tostring(taskState.title or "Task"),
-		tostring(taskState.description or ""),
-		progressText
-	)
+	local lines = {
+		escapeRichText(taskState.title or "Task"),
+		escapeRichText(taskState.description or ""),
+	}
+
+	-- MultiTask checklist.
+	if type(taskState.subTasks) == "table" and taskState.showSubTasks ~= false then
+		for _, subTask in ipairs(taskState.subTasks) do
+			local title = escapeRichText(subTask.title or "")
+			if subTask.done then
+				table.insert(lines, string.format('<font color="%s">%s%s</font>', UI_CONFIG.SubTaskDoneColor, UI_CONFIG.SubTaskDonePrefix, title))
+			elseif subTask.locked then
+				if not taskState.hideLockedSubTasks then
+					table.insert(lines, string.format('<font color="%s">%s%s</font>', UI_CONFIG.SubTaskLockedColor, UI_CONFIG.SubTaskOpenPrefix, title))
+				end
+			else
+				table.insert(lines, UI_CONFIG.SubTaskOpenPrefix .. title)
+			end
+		end
+	end
+
+	table.insert(lines, progressText)
+	taskLabel.Text = table.concat(lines, "\n")
 	taskLabel.Visible = elementIsEnabled("Task")
 end
 
@@ -1431,6 +1463,13 @@ local function refreshPromptVisibility()
 end
 
 ProximityPromptService.PromptShown:Connect(function(prompt)
+	-- MultiTask sub-task prompts are only for players in the story. This only hides
+	-- them locally; the server also ignores triggers from players outside the story.
+	if prompt:GetAttribute("StoryMultiTaskPrompt") == true and not isInStory then
+		prompt.Enabled = false
+		return
+	end
+
 	local parent = prompt.Parent
 	if parent and parent:IsDescendantOf(Workspace) then
 		local startPart = Workspace:FindFirstChild(UI_CONFIG.StoryStartPartName)
@@ -1483,12 +1522,15 @@ remoteEvent.OnClientEvent:Connect(function(action, payload)
 		pointsUiUnlocked = false
 		collectibleCounter.Visible = false
 	elseif action == "StoryStarted" then
+		isInStory = true
 		countdownEndsAt = nil
 		pointsUiUnlocked = false
 		collectibleCounter.Visible = false
 		countdownLabel.Visible = false
 		showNotification("Excursia a inceput")
 	elseif action == "TaskUpdate" then
+		-- TaskUpdate is only sent to players who are in the story.
+		isInStory = true
 		taskState = payload
 		updateTaskLabel()
 	elseif action == "Task2Start" then
