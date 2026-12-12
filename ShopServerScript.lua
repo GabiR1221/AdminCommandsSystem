@@ -1,6 +1,7 @@
 -- Place this Script in ServerScriptService.
--- See SHOP_SETUP.md for the required Explorer layout and attributes.
+-- See FISHING_AND_STORY_SETUP.md for the SellPart setup and attributes.
 
+local CollectionService = game:GetService("CollectionService")
 local DataStoreService = game:GetService("DataStoreService")
 local Players = game:GetService("Players")
 local ServerStorage = game:GetService("ServerStorage")
@@ -16,12 +17,16 @@ local CONFIG = {
 	PickupFolderName = "CurrencyPickups",
 	ToolFolderName = "ShopTools",
 	DefaultPrice = 10,
+	SellPartName = "SellPart",
+	FishToolName = "Fish", -- Also accept existing fish from before the FishingCatch tag was added.
+	DefaultSellPrice = 5,
 	DefaultReward = 1,
 	DefaultRespawnSeconds = 30,
 	RejectDuplicateTools = true,
 	InteractionTolerance = 3,
 }
 
+local FISH_TAG = "FishingCatch"
 local store = CONFIG.SaveCurrency and DataStoreService:GetDataStore(CONFIG.DataStoreName) or nil
 local pickupBusy = {}
 local purchaseBusy = {}
@@ -44,6 +49,23 @@ local function ownsTool(player, toolName)
 		or (player.Character and player.Character:FindFirstChild(toolName) ~= nil)
 end
 
+local function sellPlayerFish(player, part)
+	local currency = getCurrency(player)
+	if not currency then return end
+
+	local price = math.max(0, math.floor(tonumber(part:GetAttribute("SellPrice")) or CONFIG.DefaultSellPrice))
+	local sold = 0
+	for _, container in pairs({ player:FindFirstChildOfClass("Backpack"), player.Character }) do
+		for _, child in ipairs(container:GetChildren()) do
+			if child:IsA("Tool") and (child.Name == CONFIG.FishToolName or CollectionService:HasTag(child, FISH_TAG)) then
+				child:Destroy()
+				sold += 1
+			end
+		end
+	end
+	if sold > 0 then currency.Value += sold * price end
+end
+
 local function bindShopPart(part)
 	if not part:IsA("BasePart") then return end
 	if boundShopParts[part] then return end
@@ -55,10 +77,16 @@ local function bindShopPart(part)
 	boundShopParts[part] = true
 
 	detector.MouseClick:Connect(function(player)
+		local maxDistance = math.max(0, detector.MaxActivationDistance) + CONFIG.InteractionTolerance
+		if not characterNearPart(player, part, maxDistance) then return end
+		if part.Name == CONFIG.SellPartName then
+			sellPlayerFish(player, part)
+			return
+		end
+
 		if purchaseBusy[player] then return end
 		purchaseBusy[player] = true
 
-		local maxDistance = math.max(0, detector.MaxActivationDistance) + CONFIG.InteractionTolerance
 		local toolName = part:GetAttribute("ToolName")
 		local price = math.max(0, math.floor(tonumber(part:GetAttribute("Price")) or CONFIG.DefaultPrice))
 		local toolsFolder = ServerStorage:FindFirstChild(CONFIG.ToolFolderName)
@@ -66,8 +94,7 @@ local function bindShopPart(part)
 		local currency = getCurrency(player)
 		local backpack = player:FindFirstChildOfClass("Backpack")
 
-		if characterNearPart(player, part, maxDistance)
-			and template and template:IsA("Tool") and currency and backpack
+		if template and template:IsA("Tool") and currency and backpack
 			and currency.Value >= price
 			and (not CONFIG.RejectDuplicateTools or not ownsTool(player, toolName)) then
 			-- Charge and grant together on the server; clients never choose prices or tools.
@@ -159,10 +186,14 @@ Players.PlayerRemoving:Connect(function(player)
 end)
 for _, player in ipairs(Players:GetPlayers()) do task.spawn(onPlayerAdded, player) end
 
+game:BindToClose(function()
+	if not store then return end
+	for _, player in ipairs(Players:GetPlayers()) do task.spawn(savePlayer, player) end
+	task.wait(2)
+end)
+
 local shopFolder = Workspace:WaitForChild(CONFIG.ShopFolderName)
-local pickupFolder = Workspace:WaitForChild(CONFIG.PickupFolderName)
 for _, descendant in ipairs(shopFolder:GetDescendants()) do bindShopPart(descendant) end
-for _, descendant in ipairs(pickupFolder:GetDescendants()) do bindPickup(descendant) end
 shopFolder.DescendantAdded:Connect(function(descendant)
 	if descendant:IsA("ClickDetector") and descendant.Parent then
 		bindShopPart(descendant.Parent)
@@ -170,10 +201,7 @@ shopFolder.DescendantAdded:Connect(function(descendant)
 		bindShopPart(descendant)
 	end
 end)
-pickupFolder.DescendantAdded:Connect(bindPickup)
 
-game:BindToClose(function()
-	if not store then return end
-	for _, player in ipairs(Players:GetPlayers()) do task.spawn(savePlayer, player) end
-	task.wait(2)
-end)
+local pickupFolder = Workspace:WaitForChild(CONFIG.PickupFolderName)
+for _, descendant in ipairs(pickupFolder:GetDescendants()) do bindPickup(descendant) end
+pickupFolder.DescendantAdded:Connect(bindPickup)
