@@ -12,6 +12,22 @@ local playerGui = player:WaitForChild("PlayerGui")
 local remote = ReplicatedStorage:WaitForChild("FishingRodActivate")
 local activeHook
 
+-- The server lists every rod name (FishingRod + each folder in ServerStorage.FishingAssets).
+local rodNames = {}
+local function refreshRodNames()
+	table.clear(rodNames)
+	rodNames.FishingRod = true
+	for name in string.gmatch(tostring(remote:GetAttribute("RodNames") or ""), "[^,]+") do
+		rodNames[name] = true
+	end
+end
+refreshRodNames()
+remote:GetAttributeChangedSignal("RodNames"):Connect(refreshRodNames)
+
+local function isRodTool(tool)
+	return rodNames[tool.Name] == true or CollectionService:HasTag(tool, "FishingRod")
+end
+
 local function closeHook()
 	local state = activeHook
 	if not state then return end
@@ -127,8 +143,7 @@ local function activateRod(position)
 	if not character or not camera then return end
 
 	for _, tool in ipairs(character:GetChildren()) do
-		if tool:IsA("Tool") and tool.Enabled
-			and (tool.Name == "FishingRod" or CollectionService:HasTag(tool, "FishingRod")) then
+		if tool:IsA("Tool") and tool.Enabled and isRodTool(tool) then
 			local aim = position or camera.ViewportSize / 2
 			local ray = camera:ViewportPointToRay(aim.X, aim.Y)
 			remote:FireServer(tool, ray.Origin, ray.Direction)
