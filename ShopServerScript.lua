@@ -53,17 +53,19 @@ local function sellPlayerFish(player, part)
 	local currency = getCurrency(player)
 	if not currency then return end
 
-	local price = math.max(0, math.floor(tonumber(part:GetAttribute("SellPrice")) or CONFIG.DefaultSellPrice))
-	local sold = 0
+	local defaultPrice = math.max(0, math.floor(tonumber(part:GetAttribute("SellPrice")) or CONFIG.DefaultSellPrice))
+	local earned = 0
 	for _, container in pairs({ player:FindFirstChildOfClass("Backpack"), player.Character }) do
 		for _, child in ipairs(container:GetChildren()) do
 			if child:IsA("Tool") and (child.Name == CONFIG.FishToolName or CollectionService:HasTag(child, FISH_TAG)) then
+				-- A fish can have its own SellPrice attribute (set on the fish in FishingAssets).
+				local fishPrice = tonumber(child:GetAttribute("SellPrice"))
+				earned += fishPrice and math.max(0, math.floor(fishPrice)) or defaultPrice
 				child:Destroy()
-				sold += 1
 			end
 		end
 	end
-	if sold > 0 then currency.Value += sold * price end
+	if earned > 0 then currency.Value += earned end
 end
 
 local function bindShopPart(part)
