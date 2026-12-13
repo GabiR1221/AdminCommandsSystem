@@ -7,12 +7,17 @@
 	  - a HumanoidRootPart
 	  - UNANCHORED parts (an anchored NPC cannot walk)
 
-	The path:
+	The path (ONE folder can hold the waypoints of MANY NPCs):
 	  Workspace (or the same loaded map folder as the NPC)
-	    RoadNpcsPath          Folder with the path Parts
-	      1                   Parts are walked in number order: 1, 2, 3 ... 10, 11
-	      2                   (names like "Point1", "Point2" also work)
-	      3
+	    RoadNpcsPath
+	      DrLW1, DrLW2, DrLW3 ...   waypoints of the NPC named "DrL"
+	      DrMW1, DrMW2 ...          waypoints of the NPC named "DrM"
+	      DrNW1, DrNW2 ...          waypoints of the NPC named "DrN"
+
+	  Name = <prefix> + W + <number>. The prefix is the NPC's name, or the NPC's "PathPrefix"
+	  attribute if the model has another name (for example NPC "Doamna" with PathPrefix "DrL").
+	  Each NPC walks only its own waypoints, in number order: W1, W2, W3 ... W10, W11.
+	  Parts named only with a number (1, 2, 3) are used by an NPC that has no waypoints of its own.
 
 	Like a payload: the NPC only walks while a player is within PlayerRange studs of it.
 	When everyone walks away, it stops and waits, then continues when someone comes back.
@@ -22,7 +27,8 @@
 	  WaitTime (number)   Seconds the NPC waits at this point before going on.
 
 	Optional attributes on the NPC Model (override CONFIG, useful for several NPCs):
-	  PathFolder (string), PlayerRange (number), WalkSpeed (number), EndBehavior (string)
+	  PathPrefix (string), PathFolder (string), PlayerRange (number), WalkSpeed (number),
+	  EndBehavior (string)
 
 	Attributes the script sets on the NPC Model (other scripts can read them):
 	  PathMoving (bool)     true while it is walking.
@@ -68,6 +74,7 @@ end
 local playerRange = tonumber(setting("PlayerRange")) or 20
 local endBehavior = string.lower(tostring(setting("EndBehavior")))
 local pathFolderName = tostring(setting("PathFolder", "PathFolderName"))
+local pathPrefix = tostring(npc:GetAttribute("PathPrefix") or npc.Name)
 
 humanoid.WalkSpeed = tonumber(setting("WalkSpeed")) or 10
 
@@ -143,30 +150,56 @@ end)
 local points = {}
 local pathFolder
 
-local function getPointOrder(part)
-	local order = tonumber(part:GetAttribute("Order"))
-	if order then return order end
-	local digits = string.match(part.Name, "(%d+)%s*$") or string.match(part.Name, "%d+")
-	return tonumber(digits) or math.huge
+local pointOrder = {}
+
+-- "DrLW12" with prefix "DrL" -> 12. Not case-sensitive; the W is optional ("DrL12" works too).
+local function getOwnWaypointNumber(partName)
+	local lowerName, lowerPrefix = string.lower(partName), string.lower(pathPrefix)
+	if lowerPrefix == "" or string.sub(lowerName, 1, #lowerPrefix) ~= lowerPrefix then
+		return nil
+	end
+	local digits = string.match(string.sub(lowerName, #lowerPrefix + 1), "^%s*w?%s*(%d+)%s*$")
+	return tonumber(digits)
+end
+
+-- Shared, unprefixed points: "1", "2" or "Point1", "Point2".
+local function getSharedWaypointNumber(partName)
+	return tonumber(string.match(partName, "^%s*(%d+)%s*$") or string.match(partName, "^[Pp]oint%s*(%d+)%s*$"))
 end
 
 local function refreshPoints()
 	table.clear(points)
+	table.clear(pointOrder)
 	if not pathFolder then return end
+
+	local own, shared = {}, {}
 	for _, child in ipairs(pathFolder:GetChildren()) do
 		if child:IsA("BasePart") then
-			table.insert(points, child)
-			if CONFIG.HidePathParts then
-				child.Transparency = 1
-				child.CanCollide = false
-				child.CanTouch = false
-				child.CanQuery = false
-				child.Anchored = true
+			local ownNumber = getOwnWaypointNumber(child.Name)
+			local sharedNumber = getSharedWaypointNumber(child.Name)
+			if ownNumber then
+				table.insert(own, child)
+				pointOrder[child] = tonumber(child:GetAttribute("Order")) or ownNumber
+			elseif sharedNumber then
+				table.insert(shared, child)
+				pointOrder[child] = tonumber(child:GetAttribute("Order")) or sharedNumber
 			end
 		end
 	end
+
+	-- This NPC's own waypoints win; plain numbered points are only a fallback.
+	for _, part in ipairs(#own > 0 and own or shared) do
+		table.insert(points, part)
+		if CONFIG.HidePathParts then
+			part.Transparency = 1
+			part.CanCollide = false
+			part.CanTouch = false
+			part.CanQuery = false
+			part.Anchored = true
+		end
+	end
 	table.sort(points, function(a, b)
-		local orderA, orderB = getPointOrder(a), getPointOrder(b)
+		local orderA, orderB = pointOrder[a] or math.huge, pointOrder[b] or math.huge
 		if orderA ~= orderB then return orderA < orderB end
 		return a.Name < b.Name
 	end)
@@ -231,6 +264,10 @@ if not pathFolder then
 	return
 end
 refreshPoints()
+if #points == 0 then
+	warn("RoadNpcPath: " .. npc.Name .. " found no waypoints named " .. pathPrefix .. "W1, " .. pathPrefix
+		.. "W2... in " .. pathFolder:GetFullName() .. ". Rename the parts or set the NPC's PathPrefix attribute.")
+end
 pathFolder.ChildAdded:Connect(refreshPoints)
 pathFolder.ChildRemoved:Connect(refreshPoints)
 
