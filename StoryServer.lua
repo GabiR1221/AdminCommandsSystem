@@ -172,7 +172,13 @@ local CONFIG = {
 	-- StartActions run when a task begins. EndActions run after that task completes.
 	-- Task types: Waypoint, Wait, Instant, Drawing, PlayerTools, Delivery, ResourceDelivery, MultiTask.
 	-- Supported actions: Fade, Teleport, LoadMap, UnloadMap, UnloadAllMaps, Conversation, Cutscene, CloseCutscene,
-	-- PlayAnimation, StopAnimation, CloseDrawing, CloseConversation, Message, PlaySound, SetLighting, SetUIVisible, GiveTool, RemoveTool.
+	-- PlayAnimation, StopAnimation, CloseDrawing, CloseConversation, Message, PlaySound, SetLighting, SetUIVisible, GiveTool, RemoveTool,
+	-- ShowCoins, HideCoins.
+	-- Coins UI (the shop's Coins currency) is hidden until a story action shows it:
+	--   { Type = "ShowCoins" }                     -- show it to story players
+	--   { Type = "ShowCoins", Audience = "AllPlayers" }
+	--   { Type = "HideCoins" }
+	--   { Type = "SetUIVisible", Visible = true, Elements = { "Coins" } } -- same as ShowCoins
 	-- See FISHING_AND_STORY_SETUP.md for PlayerTools tasks and examples.
 	Tasks = {
 		{
@@ -492,7 +498,7 @@ local CONFIG = {
 			Description = "Faceti toate sarcinile de mai jos",
 			CompleteMessage = "Cabana este gata!",
 			Highlight = true,   
-			
+
 			StartActions = {
 				{ Type = "LoadMap", MapName = "GunoiCabana", LoadedName = "GunoiCabanaLoaded" },
 				{ Type = "UnLoadMap", MapName = "PatNormal", LoadedName = "PatNormalLoaded"},
@@ -694,8 +700,7 @@ local CONFIG = {
 					CameraPartName = "Barca1CameraPart",
 					TypewriterSpeed = 0.035,
 					Pages = {
-						{ Text = "Bunnn....", Duration = 4 },
-						{ Text = "Sper ca ati trecut de stagiul somnolentei pentru ca vom merge impreuna la-", Duration = 4 },
+						{ Text = "Prindeti pesti ca sa faceti rost de bani sa cumparati cele necesare excursiilor", Duration = 4 },
 					},
 				},
 				{ Type = "SetUIVisible", Visible = false, Elements = { "Task", "Notifications" } },
@@ -709,14 +714,85 @@ local CONFIG = {
 			Type = "PlayerTools", 
 			Title = "Prinde pesti pentru a face rost de bani pentru cele necesare: Flashlight,",
 			Description = "alup",
-			ToolNames = { "Flashlight", "Fish", },
+			ToolNames = { "Flashlight", "Rod2", },
 			StartActions = {
-				{ Type = "GiveTool", ToolName = "FishingRod", Audience = "StoryPlayers" },
+				{ Type = "GiveTool", ToolName = "Rod1", Audience = "StoryPlayers" },
 				{ Type = "SetUIVisible", Visible = true, Delay = 3, Elements = { "Task", "Notifications" } },
+				{ Type = "ShowCoins" },                          -- show to story players
 			},
 			EndActions = {
 				{ Type = "UnLoadMap", MapName = "DoamnaNBarca", LoadedName = "DoamnaNBarcaLoaded"},
 				{ Type = "RemoveTool", ToolName = "FishingRod", Audience = "StoryPlayers" },
+				{ Type = "HideCoins" },
+			},
+		},
+		{
+			Id = "DupaParteaCealalta2",
+			Type = "Wait",
+			Title = "Dialog cu DoamnaN",
+			Description = "...",
+			Duration = 15,
+			StartActions = {
+				{ Type = "Teleport", PartName = "Task4TeleportPart", Delay = 1.4 },
+				{ Type = "LoadMap", MapName = "DoamnaNBarca", LoadedName = "DoamnaNBarcaLoaded", Delay = 0.5 },
+				{
+					Type = "PlayAnimation",---Dai lu merius sa puna animatia in animation object ca sa mearga...
+					ModelName = "DoamnaN",
+					AnimationName = "BarcaAnimation",
+					ModelRootName = "DoamnaNBarcaLoaded", -- must match LoadMap.LoadedName
+					TrackName = "barca1animation", -- unique ID used to stop/replace this track
+					Looped = true,
+					Speed = 1,
+					FadeTime = 0.25,
+					Priority = "Action",
+					Duration = 15,        -- optional; automatically stops after 8 seconds or = Duration
+					Delay = 1
+				},
+				{
+					Type = "Conversation",
+					Delay = 1,
+					CameraPartName = "Barca1CameraPart",
+					TypewriterSpeed = 0.035,
+					Pages = {
+						{ Text = "Acum haideti la excursiones", Duration = 4 },
+					},
+				},
+				{ Type = "SetUIVisible", Visible = false, Elements = { "Task", "Notifications" } },
+			},
+			EndActions = {
+				{ Type = "UnLoadMap", MapName = "DoamnaNBarca", LoadedName = "DoamnaNBarcaLoaded"},
+			},
+		},
+		{
+			Id = "DrumulSprePadure",
+			Type = "Wait",
+			Title = "Pe drum",
+			Description = "alup",
+			Duration = 3,
+			StartActions = {
+				{ Type = "Fade", FadeInSeconds = 1, HoldSeconds = 3, FadeOutSeconds = 1, Text = "Dupa ceva timp...." },
+				{ Type = "LoadMap", MapName = "DrumSprePadure", LoadedName = "DrumSprePadureLoaded", Delay = 1 },
+				{ Type = "LoadMap", MapName = "PatNormal", LoadedName = "PatNormalLoaded", Delay = 1 },
+				{ Type = "Teleport", PartName = "DrumTeleportPart", Delay = 1.4 },
+				{ Type = "SetLighting", Delay = 1, SkyboxName = "Mountain" },
+				{ Type = "SetUIVisible", Visible = true, Delay = 4, Elements = { "Task", "Notifications" } },
+			},
+		},
+		{
+			Id = "DrumulSprePadure2",
+			Type = "Waypoint",
+			Title = "Urmareste Drumul",
+			Description = "Excursieee",
+			WaypointPartName = "DrumWaypointPart",
+			Required = 1,
+			CompleteMessage = "Ati ajuns la padure",
+			EndActions = {
+				-- Unload map (works with "UnloadMap" or "UnLoadMap", etc.)
+				{ Type = "UnLoadMap", MapName = "DrumSprePadure", LoadedName = "DrumSprePadureLoaded", Delay = 1 },
+				{ Type = "UnLoadMap", MapName = "DoamnaNMergatoare", LoadedName = "Doamnanmergatoare", Delay = 1 },
+				{ Type = "SetLighting", Delay = 4.5, SkyboxName = "Black" },
+				--{ Type = "LoadMap", MapName = "police", LoadedName = "policeLoaded", Delay = 1 },
+				--{ Type = "PlaySound", SoundName = "RelicCompleteSound", PlayCount = 3, PlayInterval = 2 },
 			},
 		},
 		{
@@ -2268,6 +2344,13 @@ local function runTaskAction(action)
 		playStorySound(action)
 	elseif actionType == "setlighting" then
 		setLightingFromSkybox(action.SkyboxName or action.Name)
+	elseif actionType == "showcoins" or actionType == "hidecoins" then
+		local payload = { visible = actionType == "showcoins", elements = { "Coins" } }
+		if action.Audience == "AllPlayers" then
+			fireUiToAllPlayers("UIVisibility", payload)
+		else
+			fireUiToStoryPlayers("UIVisibility", payload)
+		end
 	elseif actionType == "setuivisible" or actionType == "hideui" or actionType == "showui" then
 		local visible = action.Visible
 		if actionType == "hideui" then
