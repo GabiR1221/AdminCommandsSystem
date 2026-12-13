@@ -1,4 +1,22 @@
 -- Place this Script in ServerScriptService. Install FishingClient in StarterPlayerScripts.
+--
+-- Rods and their fish:
+--   ServerStorage
+--     FishingAssets            (CONFIG.FishAssetsFolderName)
+--       Rod1                   Folder named EXACTLY like the rod Tool
+--         Fish                 Each child is a fish this rod can catch (Tool, Model or Part)
+--         Fish2
+--       Rod2
+--         Fish
+--         Fish2
+--     ShopTools / StoryTools
+--       Rod1, Rod2             The rod Tools themselves (bought in the shop or given by the story)
+--
+-- Chance: give each fish a number attribute "Chance" (or a NumberValue/IntValue child named
+-- "Chance"). Chances are weights: 70 and 30 means 70% and 30%. 1 and 1 means 50/50. A fish
+-- without a Chance uses CONFIG.DefaultFishChance. A fish with Chance 0 is never caught.
+-- Optional: a "SellPrice" attribute on a fish overrides the SellPart price for that fish.
+-- A rod that has no folder (for example the old "FishingRod") still catches ShopTools.Fish.
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -9,8 +27,13 @@ local Workspace = game:GetService("Workspace")
 
 local CONFIG = {
 	ToolFolderName = "ShopTools",
-	RodToolName = "FishingRod",
+	RodToolName = "FishingRod", -- Old rod: catches ShopTools.Fish when it has no FishingAssets folder.
 	FishToolName = "Fish",
+	FishAssetsFolderName = "FishingAssets", -- ServerStorage folder with one folder per rod.
+	ExtraRodToolFolders = { "StoryTools" }, -- Other ServerStorage folders that hold rod Tools.
+	DefaultFishChance = 1, -- Used when a fish has no Chance.
+	ShowCatchName = true, -- Show the caught fish's name above the bobber while reeling in.
+	CatchText = "Ai prins: %s",
 	CastDistance = 22, -- Horizontal aim range. A rod's CastDistance attribute can shorten or extend it within the line limit.
 	MaxBobberDistance = 25, -- Reel in when the player is farther than this from the bobber.
 	CastDrop = 14, -- How far the cast searches below the rod's starting height.
@@ -83,13 +106,61 @@ local function addFishParts(parent)
 	return body
 end
 
-local rod = toolsFolder:FindFirstChild(CONFIG.RodToolName)
-if rod then
-	if rod:IsA("Tool") then
-		CollectionService:AddTag(rod, ROD_TAG)
-	else
-		warn("Fishing: " .. rod:GetFullName() .. " must be a Tool.")
+-- Every folder inside FishingAssets is a rod name. The client gets the list through an
+-- attribute on the RemoteEvent because it cannot see ServerStorage.
+local rodNames = {}
+
+local function getFishAssetsFolder()
+	return ServerStorage:FindFirstChild(CONFIG.FishAssetsFolderName)
+end
+
+local function refreshRodNames()
+	table.clear(rodNames)
+	rodNames[CONFIG.RodToolName] = true
+	local assets = getFishAssetsFolder()
+	if assets then
+		for _, child in ipairs(assets:GetChildren()) do
+			if child:IsA("Folder") then
+				rodNames[child.Name] = true
+			end
+		end
 	end
+
+	local folders = { toolsFolder }
+	for _, folderName in ipairs(CONFIG.ExtraRodToolFolders or {}) do
+		local folder = ServerStorage:FindFirstChild(folderName)
+		if folder then table.insert(folders, folder) end
+	end
+	for _, folder in ipairs(folders) do
+		for _, child in ipairs(folder:GetChildren()) do
+			if rodNames[child.Name] then
+				if child:IsA("Tool") then
+					-- Clones keep the tag, so rods given to players are recognised too.
+					CollectionService:AddTag(child, ROD_TAG)
+				elseif child.Name == CONFIG.RodToolName then
+					warn("Fishing: " .. child:GetFullName() .. " must be a Tool.")
+				end
+			end
+		end
+	end
+
+	local list = {}
+	for name in pairs(rodNames) do table.insert(list, name) end
+	table.sort(list)
+	remote:SetAttribute("RodNames", table.concat(list, ","))
+end
+
+local function isRodTool(tool)
+	return tool.Name == CONFIG.RodToolName or rodNames[tool.Name] == true or CollectionService:HasTag(tool, ROD_TAG)
+end
+
+refreshRodNames()
+local fishAssets = getFishAssetsFolder()
+if fishAssets then
+	fishAssets.ChildAdded:Connect(refreshRodNames)
+	fishAssets.ChildRemoved:Connect(refreshRodNames)
+else
+	warn("Fishing: No ServerStorage." .. CONFIG.FishAssetsFolderName .. " folder; only " .. CONFIG.RodToolName .. " can fish.")
 end
 
 local fishTemplate = toolsFolder:FindFirstChild(CONFIG.FishToolName)
@@ -108,6 +179,117 @@ CollectionService:AddTag(fishTemplate, FISH_TAG)
 local bobbers = Instance.new("Folder")
 bobbers.Name = "FishingBobbers"
 bobbers.Parent = Workspace
+
+local function isCatchTemplate(instance)
+	return (instance:IsA("Tool") or instance:IsA("Model") or instance:IsA("BasePart")) and instance.Archivable
+end
+
+local function getFishChance(fish)
+	local chance = tonumber(fish:GetAttribute("Chance"))
+	if chance == nil then
+		local value = fish:FindFirstChild("Chance")
+		if value and (value:IsA("NumberValue") or value:IsA("IntValue") or value:IsA("StringValue")) then
+			chance = tonumber(value.Value)
+		end
+	end
+	return math.max(0, chance or CONFIG.DefaultFishChance)
+end
+
+-- Picks which fish this rod catches, using each fish's Chance as a weight.
+local function chooseCatch(rodTool)
+	local folderName = rodTool:GetAttribute("FishFolder") or rodTool.Name
+	local assets = getFishAssetsFolder()
+	local folder = assets and assets:FindFirstChild(tostring(folderName))
+	if not folder then
+		return fishTemplate -- Old single-fish behaviour.
+	end
+
+	local options, total = {}, 0
+	for _, fish in ipairs(folder:GetChildren()) do
+		if isCatchTemplate(fish) then
+			local chance = getFishChance(fish)
+			if chance > 0 then
+				total += chance
+				table.insert(options, { fish = fish, chance = chance })
+			end
+		end
+	end
+	if total <= 0 then
+		warn("Fishing: " .. folder:GetFullName() .. " has no fish with a Chance above 0.")
+		return nil
+	end
+
+	local roll = rng:NextNumber(0, total)
+	for _, option in ipairs(options) do
+		roll -= option.chance
+		if roll <= 0 then
+			return option.fish
+		end
+	end
+	return options[#options].fish
+end
+
+local function getMainPart(instance)
+	if instance:IsA("BasePart") then return instance end
+	if instance:IsA("Tool") then
+		local handle = instance:FindFirstChild("Handle")
+		if handle and handle:IsA("BasePart") then return handle end
+	end
+	if instance:IsA("Model") and instance.PrimaryPart then return instance.PrimaryPart end
+	return instance:FindFirstChildWhichIsA("BasePart", true)
+end
+
+-- Turns a fish template into a Tool for the Backpack. Tools are cloned as they are;
+-- Models/Parts are wrapped in a Tool with their main part as the Handle.
+local function makeCatchTool(template)
+	local tool
+	if template:IsA("Tool") then
+		tool = template:Clone()
+	else
+		local visual = template:Clone()
+		local parts = {}
+		if visual:IsA("BasePart") then table.insert(parts, visual) end
+		for _, descendant in ipairs(visual:GetDescendants()) do
+			if descendant:IsA("BasePart") then table.insert(parts, descendant) end
+		end
+		if #parts == 0 then
+			warn("Fishing: " .. template:GetFullName() .. " has no parts to hold.")
+			visual:Destroy()
+			return nil
+		end
+
+		local handle = getMainPart(visual) or parts[1]
+		tool = Instance.new("Tool")
+		tool.Name = template.Name
+		tool.CanBeDropped = false
+		for name, value in pairs(template:GetAttributes()) do
+			tool:SetAttribute(name, value)
+		end
+		if visual:IsA("Model") then
+			for _, child in ipairs(visual:GetChildren()) do child.Parent = tool end
+			visual:Destroy()
+		else
+			visual.Parent = tool
+		end
+		handle.Parent = tool
+		handle.Name = "Handle"
+		for _, part in ipairs(parts) do
+			part.Anchored = false
+			part.CanCollide = false
+			part.Massless = true
+			if part ~= handle then
+				local weld = Instance.new("WeldConstraint")
+				weld.Part0 = handle
+				weld.Part1 = part
+				weld.Parent = part
+			end
+		end
+	end
+
+	-- The shop sells everything with this tag, so Fish2, Fish3... sell too.
+	CollectionService:AddTag(tool, FISH_TAG)
+	return tool
+end
 
 local function closeHook(player, cast)
 	local hook = cast.hook
@@ -284,8 +466,36 @@ local function startReeling(player, cast, now, caughtFish)
 		cast.prompt = nil
 	end
 	if cast.caughtFish then
-		local fish = addFishParts(cast.bobber)
+		cast.catchTemplate = chooseCatch(cast.tool)
+		if not cast.catchTemplate then
+			cast.caughtFish = false
+			return
+		end
+
+		-- Hang a copy of the caught fish's main part on the line (cosmetic only).
+		local sourcePart = getMainPart(cast.catchTemplate)
+		local fish = sourcePart and sourcePart:Clone()
+		if fish then
+			for _, descendant in ipairs(fish:GetDescendants()) do
+				if descendant:IsA("LuaSourceContainer") or descendant:IsA("JointInstance")
+					or descendant:IsA("WeldConstraint") or descendant:IsA("TouchTransmitter") then
+					descendant:Destroy()
+				end
+			end
+			fish.Anchored = false
+			fish.Massless = true
+			fish.CanCollide = false
+			fish.CanQuery = false
+			fish.CanTouch = false
+			fish.Parent = cast.bobber
+		else
+			fish = addFishParts(cast.bobber)
+		end
 		weldToHandle(fish, cast.bobber, CFrame.new(0, -0.55, 0))
+
+		if CONFIG.ShowCatchName then
+			showBobberText(cast, string.format(CONFIG.CatchText, cast.catchTemplate.Name), Color3.fromRGB(95, 222, 147))
+		end
 	end
 end
 
@@ -389,8 +599,8 @@ local function updateCast(player, cast, now)
 		if alpha >= 1 then
 			clearCast(player, cast)
 			local backpack = player:FindFirstChildOfClass("Backpack")
-			if cast.caughtFish and backpack then
-				local fish = fishTemplate:Clone()
+			if cast.caughtFish and backpack and cast.catchTemplate then
+				local fish = makeCatchTool(cast.catchTemplate)
 				if fish then fish.Parent = backpack end
 			end
 		end
@@ -414,7 +624,7 @@ remote.OnServerEvent:Connect(function(player, tool, aimOrigin, aimDirection)
 	end
 	local character = player.Character
 	if not character or typeof(tool) ~= "Instance" or not tool:IsA("Tool") or tool.Parent ~= character
-		or (tool.Name ~= CONFIG.RodToolName and not CollectionService:HasTag(tool, ROD_TAG)) or not tool.Enabled then return end
+		or not isRodTool(tool) or not tool.Enabled then return end
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
 	local root = character:FindFirstChild("HumanoidRootPart")
 	if not humanoid or humanoid.Health <= 0 or not root or not root:IsA("BasePart") then return end
