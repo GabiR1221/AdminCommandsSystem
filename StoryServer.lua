@@ -173,7 +173,12 @@ local CONFIG = {
 	-- Task types: Waypoint, Wait, Instant, Drawing, PlayerTools, Delivery, ResourceDelivery, MultiTask.
 	-- Supported actions: Fade, Teleport, LoadMap, UnloadMap, UnloadAllMaps, Conversation, Cutscene, CloseCutscene,
 	-- PlayAnimation, StopAnimation, CloseDrawing, CloseConversation, Message, PlaySound, SetLighting, SetUIVisible, GiveTool, RemoveTool,
-	-- ShowCoins, HideCoins.
+	-- ShowCoins, HideCoins, Dialogue.
+	-- Dialogue = a Conversation that does not move the camera, with a smaller bar lower on screen:
+	--   { Type = "Dialogue", Delay = 1, TypewriterSpeed = 0.035, Pages = {
+	--       { Text = "Hai dupa mine!", Duration = 3 },
+	--   } },
+	--   Optional: BarWidth = 0.5, BarHeight = 80, BottomOffset = 10, TextSize = 20, Audience = "AllPlayers".
 	-- Coins UI (the shop's Coins currency) is hidden until a story action shows it:
 	--   { Type = "ShowCoins" }                     -- show it to story players
 	--   { Type = "ShowCoins", Audience = "AllPlayers" }
@@ -1761,24 +1766,44 @@ local function getPartCFramePayload(partName, searchDescendants)
 	return { part.CFrame:GetComponents() }
 end
 
-local function fireConversation(action)
+-- Conversation: full-width bar and (optionally) a camera shot.
+-- Dialogue: the same pages/typewriter/glitch text, but the camera is NOT touched and the
+-- bar is smaller and lower, so players keep walking and looking around while it plays.
+-- Both accept KeepCamera, Style ("Normal"/"Compact"), BarWidth (0-1 of the screen),
+-- BarHeight (pixels), BottomOffset (pixels from the bottom) and TextSize to fine-tune the bar.
+local function fireConversation(action, isDialogue)
+	local keepCamera = action.KeepCamera
+	if keepCamera == nil then
+		keepCamera = isDialogue == true
+	end
+
 	local payload = {
 		typewriterSpeed = tonumber(action.TypewriterSpeed) or 0.035,
 		pages = {},
+		keepCamera = keepCamera == true,
+		style = tostring(action.Style or (isDialogue and "Compact" or "Normal")),
+		barWidth = tonumber(action.BarWidth),
+		barHeight = tonumber(action.BarHeight),
+		bottomOffset = tonumber(action.BottomOffset),
+		textSize = tonumber(action.TextSize),
 	}
 
-	if action.CameraPartName then
+	if action.CameraPartName and not payload.keepCamera then
 		payload.cameraCFrame = getPartCFramePayload(action.CameraPartName, true)
 	end
 	for index, page in ipairs(action.Pages or {}) do
 		local pagePayload = table.clone(page)
-		if page.CameraPartName then
+		if page.CameraPartName and not payload.keepCamera then
 			pagePayload.cameraCFrame = getPartCFramePayload(page.CameraPartName, true)
 		end
 		payload.pages[index] = pagePayload
 	end
 
-	fireUiToStoryPlayers("ConversationStart", payload)
+	if action.Audience == "AllPlayers" then
+		fireUiToAllPlayers("ConversationStart", payload)
+	else
+		fireUiToStoryPlayers("ConversationStart", payload)
+	end
 end
 
 local function getCutsceneSoundPayload(soundName)
@@ -2325,7 +2350,9 @@ local function runTaskAction(action)
 	elseif actionType == "givetool" or actionType == "removetool" then
 		changePlayerTools(action, actionType == "givetool")
 	elseif actionType == "conversation" then
-		fireConversation(action)
+		fireConversation(action, false)
+	elseif actionType == "dialogue" or actionType == "dialog" then
+		fireConversation(action, true)
 	elseif actionType == "cutscene" then
 		fireCutscene(action)
 	elseif actionType == "closecutscene" then
