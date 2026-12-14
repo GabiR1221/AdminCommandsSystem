@@ -619,16 +619,29 @@ local function destroyConversationGui()
 	savedCameraCFrame = nil
 end
 
-local function createConversationGui()
+-- Bar sizes. "Compact" is used by the Dialogue action (camera stays with the player).
+local CONVERSATION_STYLES = {
+	Normal = { width = 0.78, height = 150, bottom = 36, textSize = 26, paddingX = 24, paddingY = 18 },
+	Compact = { width = 0.5, height = 84, bottom = 12, textSize = 20, paddingX = 16, paddingY = 10 },
+}
+
+local function createConversationGui(payload)
 	if conversationGui then
 		conversationGui:Destroy()
 	end
 
+	payload = payload or {}
+	local style = CONVERSATION_STYLES[tostring(payload.style or "Normal")] or CONVERSATION_STYLES.Normal
+	local width = math.clamp(tonumber(payload.barWidth) or style.width, 0.1, 1)
+	local height = math.clamp(tonumber(payload.barHeight) or style.height, 30, 600)
+	local bottom = math.clamp(tonumber(payload.bottomOffset) or style.bottom, 0, 1000)
+	local textSize = math.clamp(tonumber(payload.textSize) or style.textSize, 8, 60)
+
 	conversationGui = Instance.new("Frame")
 	conversationGui.Name = "StoryConversationPanel"
 	conversationGui.AnchorPoint = Vector2.new(0.5, 1)
-	conversationGui.Size = UDim2.new(0.78, 0, 0, 150)
-	conversationGui.Position = UDim2.new(0.5, 0, 1, -36)
+	conversationGui.Size = UDim2.new(width, 0, 0, height)
+	conversationGui.Position = UDim2.new(0.5, 0, 1, -bottom)
 	conversationGui.BackgroundColor3 = Color3.fromRGB(8, 8, 10)
 	conversationGui.BorderSizePixel = 2
 	conversationGui.BorderColor3 = Color3.fromRGB(245, 245, 245)
@@ -636,10 +649,10 @@ local function createConversationGui()
 	conversationGui.Parent = gui
 
 	local padding = Instance.new("UIPadding")
-	padding.PaddingLeft = UDim.new(0, 24)
-	padding.PaddingRight = UDim.new(0, 24)
-	padding.PaddingTop = UDim.new(0, 18)
-	padding.PaddingBottom = UDim.new(0, 18)
+	padding.PaddingLeft = UDim.new(0, style.paddingX)
+	padding.PaddingRight = UDim.new(0, style.paddingX)
+	padding.PaddingTop = UDim.new(0, style.paddingY)
+	padding.PaddingBottom = UDim.new(0, style.paddingY)
 	padding.Parent = conversationGui
 
 	local textLabel = Instance.new("TextLabel")
@@ -649,7 +662,7 @@ local function createConversationGui()
 	textLabel.Font = Enum.Font.Arcade
 	textLabel.Text = ""
 	textLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-	textLabel.TextSize = 26
+	textLabel.TextSize = textSize
 	textLabel.TextWrapped = true
 	textLabel.TextXAlignment = Enum.TextXAlignment.Left
 	textLabel.TextYAlignment = Enum.TextYAlignment.Top
@@ -802,8 +815,9 @@ local function playConversation(payload)
 	conversationToken += 1
 	local token = conversationToken
 
+	-- Dialogue (keepCamera) leaves the player's camera completely alone.
 	local camera = Workspace.CurrentCamera
-	local cameraCFrame = cframeFromPayload(payload.cameraCFrame)
+	local cameraCFrame = not payload.keepCamera and cframeFromPayload(payload.cameraCFrame) or nil
 	if camera and cameraCFrame then
 		savedCameraType = camera.CameraType
 		savedCameraSubject = camera.CameraSubject
@@ -812,7 +826,7 @@ local function playConversation(payload)
 		camera.CFrame = cameraCFrame
 	end
 
-	local textLabel = createConversationGui()
+	local textLabel = createConversationGui(payload)
 	local pages = payload.pages or {}
 	local typewriterSpeed = math.max(0.005, tonumber(payload.typewriterSpeed) or 0.035)
 
