@@ -791,15 +791,36 @@ local CONFIG = {
 			WaypointPartName = "DrumWaypointPart",
 			Required = 1,
 			CompleteMessage = "Ati ajuns la padure",
+			StartActions = {
+				{
+					Type = "Dialogue",
+					Delay = 6,
+					TypewriterSpeed = 0.035,
+					Pages = {
+						{ Text = "Hai dupa mine, drumul e lung!", Duration = 4 },
+						{ Text = "Nu va pierdeti...", Duration = 3 },
+					},
+				},
+
+			},
 			EndActions = {
 				-- Unload map (works with "UnloadMap" or "UnLoadMap", etc.)
 				{ Type = "UnLoadMap", MapName = "DrumSprePadure", LoadedName = "DrumSprePadureLoaded", Delay = 1 },
 				{ Type = "UnLoadMap", MapName = "DoamnaNMergatoare", LoadedName = "Doamnanmergatoare", Delay = 1 },
-				{ Type = "SetLighting", Delay = 4.5, SkyboxName = "Black" },
+				{ Type = "SetLighting", Delay = 1, SkyboxName = "Normal" },
 				--{ Type = "LoadMap", MapName = "police", LoadedName = "policeLoaded", Delay = 1 },
 				--{ Type = "PlaySound", SoundName = "RelicCompleteSound", PlayCount = 3, PlayInterval = 2 },
 			},
 		},
+		--[[{
+	Type = "Dialogue",
+	Delay = 1,
+	TypewriterSpeed = 0.035,
+	Pages = {
+		{ Text = "Hai dupa mine, drumul e lung!", Duration = 4 },
+		{ Text = "Nu va pierdeti...", Duration = 3 },
+	},
+},]]
 		{
 			Id = "DeliverLogs",
 			Type = "ResourceDelivery",
