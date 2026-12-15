@@ -19,6 +19,15 @@
 	  * a part (or a model) inside a folder named "NpcTriggers"
 	  * a part tagged "NpcTrigger" (CollectionService / Tag editor)
 	  * a part that has the attribute NpcName
+	  * a part whose name is in an NPC's TriggeredBy attribute (see below)
+
+	NPC MODEL ATTRIBUTE (on the model in ServerStorage.TriggerNpcs):
+	  TriggeredBy  (string)  name of the part(s) that spawn this NPC, e.g.
+	                         "ScareTrigger1" or "ScareTrigger1,HallTrigger".
+	                         Just name a part like that anywhere in the
+	                         Workspace (or in a loaded map), no folder/tag/
+	                         attribute needed on the part. Several NPCs can
+	                         have the same TriggeredBy: they all spawn.
 
 	TRIGGER ATTRIBUTES (all optional, put them on the trigger part/model):
 	  NpcName      (string)  which NPC to spawn. Default = the trigger's name.
@@ -34,7 +43,9 @@
 	  FacePlayer   (bool)    the NPC spawns looking at the player who touched it
 
 	Attributes set on the spawned NPC (TriggerNpcScript reads them):
-	  TargetUserId  = UserId of the player who touched the trigger
+	  TargetUserId      = UserId of the player who touched the trigger
+	  SpawnedByTrigger  = name of the trigger part/model that spawned it
+	  TriggeredByPlayer = name of the player who touched the trigger
 ]]
 
 local Players = game:GetService("Players")
@@ -46,6 +57,7 @@ local CONFIG = {
 	TriggersFolderName = "NpcTriggers", -- folder name(s) in Workspace with trigger parts
 	TriggerTag = "NpcTrigger", -- CollectionService tag that also makes a part a trigger
 	SpawnedFolderName = "SpawnedTriggerNpcs", -- spawned NPCs are put in this Workspace folder
+	NpcTriggerAttribute = "TriggeredBy", -- attribute on the NPC model listing its trigger part names
 
 	-- Defaults (each trigger can override them with attributes, see above)
 	Cooldown = 20,
@@ -60,6 +72,18 @@ local CONFIG = {
 
 local triggerStates = setmetatable({}, { __mode = "k" }) -- [triggerRoot] = state
 local boundParts = {} -- [part] = connections
+local npcsByTriggerName = {} -- [lowercase trigger name] = { npcName, ... } (from TriggeredBy)
+
+local function splitNames(raw)
+	local names = {}
+	for name in string.gmatch(tostring(raw), "[^,]+") do
+		name = string.match(name, "^%s*(.-)%s*$")
+		if name ~= "" then
+			table.insert(names, name)
+		end
+	end
+	return names
+end
 
 local function log(...)
 	if CONFIG.Debug then
@@ -153,18 +177,33 @@ local function isTriggerPart(part)
 	if CollectionService:HasTag(part, CONFIG.TriggerTag) or part:GetAttribute("NpcName") ~= nil then
 		return true
 	end
+	if npcsByTriggerName[string.lower(part.Name)] then
+		return true
+	end
 	local folder = part:FindFirstAncestor(CONFIG.TriggersFolderName)
 	return folder ~= nil and folder:IsA("Folder")
 end
 
 local function getNpcNames(root, part)
-	local raw = root:GetAttribute("NpcName") or part:GetAttribute("NpcName") or root.Name
 	local names = {}
-	for name in string.gmatch(tostring(raw), "[^,]+") do
-		name = string.match(name, "^%s*(.-)%s*$")
-		if name ~= "" then
-			table.insert(names, name)
+	local explicit = root:GetAttribute("NpcName") or part:GetAttribute("NpcName")
+	if explicit ~= nil then
+		names = splitNames(explicit)
+	end
+
+	-- NPCs whose TriggeredBy attribute names this trigger
+	local linked = npcsByTriggerName[string.lower(root.Name)]
+		or (root ~= part and npcsByTriggerName[string.lower(part.Name)])
+	if linked then
+		for _, npcName in ipairs(linked) do
+			if not table.find(names, npcName) then
+				table.insert(names, npcName)
+			end
 		end
+	end
+
+	if #names == 0 then
+		names = { root.Name }
 	end
 	return names
 end
@@ -213,6 +252,8 @@ local function spawnNpc(root, part, npcName, player)
 
 	npc:PivotTo(pivot)
 	npc:SetAttribute("TargetUserId", player.UserId)
+	npc:SetAttribute("SpawnedByTrigger", root.Name)
+	npc:SetAttribute("TriggeredByPlayer", player.Name)
 	npc.Parent = getSpawnedFolder()
 	log("Spawned", npcName, "for", player.Name)
 	return npc
@@ -300,11 +341,67 @@ local function bindPart(part)
 	log("Trigger ready:", part:GetFullName())
 end
 
-for _, descendant in ipairs(workspace:GetDescendants()) do
-	if descendant:IsA("BasePart") then
-		bindPart(descendant)
+local function bindAllParts()
+	for _, descendant in ipairs(workspace:GetDescendants()) do
+		if descendant:IsA("BasePart") then
+			bindPart(descendant)
+		end
 	end
 end
+
+-- Reads the TriggeredBy attribute of every NPC model in TriggerNpcs
+local function refreshTriggerIndex()
+	table.clear(npcsByTriggerName)
+	local folder = ServerStorage:FindFirstChild(CONFIG.TemplatesFolderName)
+	if not folder then
+		return
+	end
+	for _, descendant in ipairs(folder:GetDescendants()) do
+		local raw = descendant:IsA("Model") and descendant:GetAttribute(CONFIG.NpcTriggerAttribute)
+		if type(raw) == "string" then
+			for _, triggerName in ipairs(splitNames(raw)) do
+				local key = string.lower(triggerName)
+				npcsByTriggerName[key] = npcsByTriggerName[key] or {}
+				if not table.find(npcsByTriggerName[key], descendant.Name) then
+					table.insert(npcsByTriggerName[key], descendant.Name)
+				end
+			end
+		end
+	end
+end
+
+local refreshQueued = false
+local function queueRefresh()
+	if refreshQueued then
+		return
+	end
+	refreshQueued = true
+	task.defer(function()
+		refreshQueued = false
+		refreshTriggerIndex()
+		bindAllParts()
+	end)
+end
+
+local function watchTemplatesFolder(folder)
+	folder.DescendantAdded:Connect(queueRefresh)
+	folder.DescendantRemoving:Connect(queueRefresh)
+	for _, descendant in ipairs(folder:GetDescendants()) do
+		if descendant:IsA("Model") then
+			descendant:GetAttributeChangedSignal(CONFIG.NpcTriggerAttribute):Connect(queueRefresh)
+		end
+	end
+end
+
+refreshTriggerIndex()
+bindAllParts()
+
+task.spawn(function()
+	local folder = ServerStorage:FindFirstChild(CONFIG.TemplatesFolderName)
+		or ServerStorage:WaitForChild(CONFIG.TemplatesFolderName, math.huge)
+	watchTemplatesFolder(folder)
+	queueRefresh()
+end)
 
 workspace.DescendantAdded:Connect(function(descendant)
 	if descendant:IsA("BasePart") then
