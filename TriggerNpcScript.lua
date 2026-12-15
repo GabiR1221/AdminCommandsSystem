@@ -22,7 +22,7 @@
 	PER-NPC SETTINGS WITHOUT EDITING THE SCRIPT
 	  Every CONFIG key below can be overridden with an attribute of the same
 	  name on the NPC model (same type: number/string/bool).
-	  Example: Damage = 50, DespawnAfter = 8, ChasePlayer = true
+	  Example: Damage = 50, DespawnWhenAnimationEnds = false, DespawnAfter = 8, ChasePlayer = true
 ]]
 
 local Players = game:GetService("Players")
@@ -58,10 +58,14 @@ local CONFIG = {
 	ChaseRange = 80, -- also chases other players this close if the target is gone
 
 	-- Despawn
-	DespawnAfter = 0, -- seconds after spawn; 0 = when the animation ends; -1 = never
-	DespawnDelay = 0.5, -- extra seconds after the animation ends (when DespawnAfter = 0)
-	FallbackLifetime = 5, -- used when DespawnAfter = 0 but there is no animation / it loops
+	DespawnWhenAnimationEnds = true, -- disappear as soon as the animation finishes
+	AnimationPlayCount = 1, -- looped animations: how many times it plays before disappearing
+	FreezeLastPose = true, -- hold the last frame of the animation while fading out
+	DespawnDelay = 0, -- seconds to wait after the animation ends before disappearing
+	DespawnAfter = 0, -- also disappear this many seconds after spawning (0 = no time limit)
+	FallbackLifetime = 5, -- DespawnWhenAnimationEnds is on but the animation is missing/won't load
 	FadeOutTime = 0.5, -- 0 = disappear instantly
+	-- To make the NPC stay forever: DespawnWhenAnimationEnds = false and DespawnAfter = 0
 	DespawnOnDeath = true,
 
 	HideName = true, -- hide the Humanoid name/health bar above the NPC
@@ -274,10 +278,7 @@ local function despawn()
 		return
 	end
 	alive = false
-
-	if track then
-		track:Stop(0.2)
-	end
+	-- the animation is NOT stopped here, so the NPC keeps its pose while it fades out
 
 	if CONFIG.FadeOutTime > 0 then
 		local tweenInfo = TweenInfo.new(CONFIG.FadeOutTime)
@@ -295,34 +296,70 @@ local function despawn()
 	end
 end
 
-local function getLifetime()
-	if CONFIG.DespawnAfter > 0 then
-		return CONFIG.DespawnAfter
-	elseif CONFIG.DespawnAfter < 0 then
-		return nil
+-- Waits until the animation reaches its last frame (after AnimationPlayCount
+-- loops for looped animations). Returns false if there is no animation or it never loaded.
+local function waitForAnimationEnd()
+	if not track then
+		return false
 	end
 
-	if track and not track.Looped then
-		-- Length is 0 until the animation has loaded
-		local waitStart = os.clock()
-		while track.Length == 0 and os.clock() - waitStart < 3 do
-			task.wait()
+	local loops = 0
+	local neededLoops = track.Looped and (math.max(1, CONFIG.AnimationPlayCount) - 1) or 0
+	local loopConnection = track.DidLoop:Connect(function()
+		loops += 1
+	end)
+
+	-- Length is 0 until the animation has loaded
+	local waitStart = os.clock()
+	while alive and track.Length == 0 do
+		if os.clock() - waitStart > 5 then
+			loopConnection:Disconnect()
+			warn("[TriggerNpc] The animation of " .. npc.Name .. " didn't load, using FallbackLifetime")
+			return false
 		end
-		if track.Length > 0 then
-			local speed = math.max(CONFIG.AnimationSpeed, 0.01)
-			return math.max(0, track.Length / speed - (os.clock() - spawnTime)) + CONFIG.DespawnDelay
-		end
+		task.wait()
 	end
-	return CONFIG.FallbackLifetime
+
+	local endMargin = 0.05 * math.max(CONFIG.AnimationSpeed, 0.01)
+	while alive do
+		if not track.IsPlaying then
+			break
+		end
+		if loops >= neededLoops and track.TimePosition >= track.Length - endMargin then
+			if CONFIG.FreezeLastPose then
+				track:AdjustSpeed(0)
+			end
+			break
+		end
+		task.wait()
+	end
+
+	loopConnection:Disconnect()
+	return true
 end
 
-task.spawn(function()
-	local lifetime = getLifetime()
-	if lifetime then
-		task.wait(lifetime)
+if CONFIG.DespawnAfter > 0 then
+	task.delay(CONFIG.DespawnAfter, despawn)
+end
+
+if CONFIG.DespawnWhenAnimationEnds then
+	task.spawn(function()
+		local ended = waitForAnimationEnd()
+		if not alive then
+			return
+		end
+		if ended then
+			if CONFIG.DespawnDelay > 0 then
+				task.wait(CONFIG.DespawnDelay)
+			end
+		elseif CONFIG.DespawnAfter > 0 then
+			return -- no animation: DespawnAfter takes care of it
+		else
+			task.wait(math.max(0, CONFIG.FallbackLifetime - (os.clock() - spawnTime)))
+		end
 		despawn()
-	end
-end)
+	end)
+end
 
 if humanoid and CONFIG.DespawnOnDeath then
 	humanoid.Died:Connect(function()
